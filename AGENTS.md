@@ -39,14 +39,21 @@ public/                  静态资源与 favicon
 以下命令以当前 `package.json` 和 Tauri 配置为准：
 
 ```bash
-# 安装依赖与前端开发
+# 安装依赖
 pnpm install
+
+# 直接启动 Tauri 桌面开发环境
 pnpm dev
 
-# 桌面端开发与构建
-pnpm tauri dev
-pnpm tauri build
+# 仅在浏览器中调试前端（无 Tauri API）
+pnpm dev:web
+
+# 桌面端构建
 pnpm build
+pnpm tauri build
+
+# 仅构建前端资源
+pnpm build:web
 
 # 移动端初始化与开发
 pnpm tauri android init
@@ -59,7 +66,7 @@ cargo fmt --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-当前尚未配置前端 lint 或测试脚本；新增测试工具时应同步补充脚本和本文档。提交前至少运行与改动直接相关的检查；前端改动运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。
+当前尚未配置前端 lint 或测试脚本；新增测试工具时应同步补充脚本和本文档。提交前至少运行与改动直接相关的检查；前端改动运行 `pnpm build:web`，涉及 Tauri 完整构建时运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。
 
 ## 架构约定
 

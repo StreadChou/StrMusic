@@ -30,13 +30,16 @@ Quasar 不通过 Quasar CLI 或 `@quasar/vite-plugin` 接入：
 
 ```bash
 pnpm install
-pnpm tauri dev
+pnpm dev
 ```
 
-只调试前端界面时可以运行：
+`pnpm dev` 会直接启动 Tauri，并由 Tauri 自动拉起 Vite。它等价于
+`pnpm tauri dev`。
+
+只调试前端界面、不需要 Tauri API 时可以运行：
 
 ```bash
-pnpm dev
+pnpm dev:web
 ```
 
 浏览器模式会显示“浏览器预览模式”；通过 Tauri 启动时会显示运行时连接状态。
@@ -44,8 +47,8 @@ pnpm dev
 ## 构建
 
 ```bash
-pnpm build
-pnpm tauri build
+pnpm build        # 构建 Tauri 应用
+pnpm build:web    # 只构建前端资源到 dist/
 ```
 
 移动端工程需要先初始化对应平台：
