@@ -1,0 +1,43 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="512"
+  height="512"
+  viewBox="0 0 512 512"
+  fill="none"
+>
+  <defs>
+    <linearGradient id="ring" x1="122" y1="106" x2="402" y2="406">
+      <stop stop-color="#A38BF5" />
+      <stop offset="1" stop-color="#56D6C2" />
+    </linearGradient>
+    <radialGradient id="surface" cx="0.3" cy="0.2" r="0.9">
+      <stop stop-color="#242938" />
+      <stop offset="1" stop-color="#090B10" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="120" fill="#090B10" />
+  <circle
+    cx="256"
+    cy="256"
+    r="172"
+    stroke="url(#ring)"
+    stroke-width="24"
+    opacity="0.9"
+  />
+  <circle cx="256" cy="256" r="116" fill="url(#surface)" />
+  <circle
+    cx="256"
+    cy="256"
+    r="78"
+    stroke="rgba(255,255,255,0.12)"
+    stroke-width="2"
+  />
+  <path
+    d="M292 146C292 136 300 128 310 128C320 128 328 136 328 146V330C328 336 332 342 338 345C380 361 408 390 408 424C408 468 366 502 312 502C258 502 216 468 216 424C216 380 258 346 312 346C324 346 336 348 346 351V178L292 190V146Z"
+    fill="#F7F5FF"
+  />
+  <path
+    d="M292 146C330 164 360 196 376 240C344 209 314 190 292 183V146Z"
+    fill="#F7F5FF"
+  />
+</svg>

@@ -1,0 +1,111 @@
+# AGENTS.md
+
+## 项目概览
+
+StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆盖桌面端（macOS、Windows、Linux）与移动端（Android、iOS）。
+
+前端负责界面、播放状态和用户交互；Rust/Tauri 侧负责文件系统访问、媒体扫描、持久化及平台相关能力。涉及系统 API 的功能应优先放在 Rust 侧，通过明确的 Tauri command 暴露给前端。
+
+当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
+
+## 技术栈
+
+- 应用容器：Tauri v2
+- 原生层：Rust + Cargo
+- 前端框架：Vue 3
+- UI 组件库：Quasar 2，以 UMD 版本接入
+- 前端构建工具：Vite
+- 包管理器：跟随仓库现有的 lockfile；不要在同一个仓库混用 npm、pnpm、yarn
+
+Quasar 使用 UMD 资源方式加载，不引入 Quasar CLI 或 `@quasar/vite-plugin`。UMD 资源应随应用本地打包，不依赖运行时 CDN。
+
+## 目录约定
+
+初始化和重构后保持以下职责分离，除非已有结构明确不同：
+
+```text
+src/                     Vue 界面、Quasar 加载入口与全局样式
+src-tauri/               Rust 后端、Tauri 配置和平台工程
+src-tauri/src/           命令、服务、状态与平台适配代码
+src-tauri/capabilities/  Tauri v2 权限能力配置
+src-tauri/icons/         桌面端与移动端应用图标
+public/                  静态资源与 favicon
+```
+
+生成产物（`node_modules/`、`dist/`、`src-tauri/target/` 等）不要提交到版本库。
+
+## 常用命令
+
+以下命令以当前 `package.json` 和 Tauri 配置为准：
+
+```bash
+# 安装依赖与前端开发
+pnpm install
+pnpm dev
+
+# 桌面端开发与构建
+pnpm tauri dev
+pnpm tauri build
+pnpm build
+
+# 移动端初始化与开发
+pnpm tauri android init
+pnpm tauri android dev
+pnpm tauri ios init
+pnpm tauri ios dev
+
+# Rust 格式与静态检查
+cargo fmt --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+当前尚未配置前端 lint 或测试脚本；新增测试工具时应同步补充脚本和本文档。提交前至少运行与改动直接相关的检查；前端改动运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。
+
+## 架构约定
+
+- 保持前端 UI、播放器状态、媒体访问和系统集成之间的边界清晰。
+- 播放队列和当前播放状态必须有单一数据源，避免多个组件各自维护互相冲突的播放状态。
+- 所有原生能力通过 Rust 命令或封装后的服务调用；不要让组件直接散落 `invoke()` 字符串和未校验的参数。
+- 前后端命令参数与返回值应有明确类型，并保持命名一致。
+- Quasar 通过本地 UMD 资源加载：CSS 使用 `quasar/dist/quasar.prod.css`，UMD 入口由 `src/quasar.js` 动态注入。不要添加 Quasar CLI、`@quasar/vite-plugin` 或运行时 CDN。
+- `src/quasar.js` 必须在挂载 Vue 应用前完成 Quasar 安装；不要把 UMD 初始化逻辑散落到组件中。
+- 文件扫描、元数据解析、批量导入等耗时任务不得阻塞 UI 或 Tauri 主线程；必要时应使用异步任务或 `spawn_blocking`。
+- 可复用的平台差异通过 `#[cfg(...)]` 或平台适配层隔离，不要把大量条件分支混入业务逻辑。
+- 用户配置、缓存和音乐库索引写入系统应用数据目录，不要写入源码目录或安装目录。
+- 引入本地数据库或持久化格式时，使用带版本号的 schema 和迁移机制。
+
+## 音乐播放器要求
+
+- 正确处理播放、暂停、上一首/下一首、进度跳转、循环模式和随机播放等基础状态转换。
+- 对文件不存在、格式不支持、元数据缺失、权限不足等情况提供明确且可恢复的错误反馈。
+- 扫描媒体时容忍损坏文件，单个失败项不能中断整个导入或扫描流程。
+- 播放状态切换要避免竞态，尤其是快速切歌、异步加载音频和用户连续操作时。
+- 桌面端支持常见键盘快捷键和窗口交互；移动端注意触摸目标、安全区域、后台播放和系统音频焦点。
+- 修改播放核心逻辑时，补充或更新队列切换、错误处理和边界条件测试。
+
+## Tauri 与安全
+
+- 遵循 Tauri v2 的 capability/permission 模型，只为实际使用的命令和 API 开放最小权限。
+- 新增文件系统、网络、Shell 或系统集成能力时，同步更新 `capabilities` 配置并说明用途。
+- 不要为了绕过权限问题而放宽整个应用的访问范围。
+- 保持内容安全策略（CSP）合理；通过 Tauri asset protocol 加载本地媒体时，限制可访问目录。
+- 所有来自前端或外部文件的路径、媒体元数据和命令参数都必须校验。
+- 生产 Rust 代码避免 `unwrap()` / `expect()`；返回带上下文的错误，并在前端转换为用户可理解的提示。
+- 不要把密钥、令牌或平台签名材料硬编码进源码或提交到仓库。
+
+## 代码风格
+
+- 遵循项目已配置的格式化、lint 和类型检查规则，不另行引入风格工具；当前前端使用 JavaScript 与 Vue SFC。
+- 代码标识符使用英文；面向用户的文案与产品现有语言保持一致。
+- 优先使用小而清晰的模块和函数，避免把播放器逻辑集中在单个巨型组件中。
+- 仅添加解释“为什么”的注释，不复述代码本身。
+- 修改功能时同步更新相关类型、文档、权限配置和测试，避免只改 UI 或只改 Rust 单侧。
+- 不做与当前任务无关的重构；发现无关问题时可记录，但不要扩大改动范围。
+
+## 验证与完成标准
+
+- 功能实现后有对应验证：单元测试、集成测试或可复现的手动验证步骤。
+- 检查正常路径，同时覆盖空音乐库、缺失文件、重复导入和快速操作等边界情况。
+- 涉及平台能力或响应式布局的改动，至少说明已验证的平台；无法验证的移动端行为要明确指出。
+- 提交前确认没有敏感信息、生成产物或调试代码进入改动。
+- 若因环境原因无法运行检查，在交付说明中写明未执行的命令和原因。

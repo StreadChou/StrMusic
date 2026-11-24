@@ -1,0 +1,23 @@
+{
+  "name": "strmusic",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A local-first music player for desktop and mobile, built with Tauri v2, Vue and Quasar.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "quasar": "^2.35.6",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "vite": "^8.0.16"
+  }
+}
