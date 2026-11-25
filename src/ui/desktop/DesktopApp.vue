@@ -1,7 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useDesktopWindow } from "./useDesktopWindow";
 import { usePlayerStore } from "../../logic/playerStore";
 import { defaultSearchSource, defaultSearchType, loadSearchCover, searchPlatforms } from "../../logic/searchService";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
@@ -12,6 +11,7 @@ import SearchPage from "./pages/SearchPage.vue";
 import PlaylistPage from "./pages/PlaylistPage.vue";
 
 const player = usePlayerStore();
+const { native, maximized, fullscreen, windowAction } = useDesktopWindow();
 const activeNav = ref("home");
 const drawerOpen = ref(true);
 const searchRoute = ref({ query: "", source: defaultSearchSource, searchType: defaultSearchType });
@@ -113,26 +113,18 @@ onMounted(() => {
 });
 onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
 
-async function windowAction(action) {
-  if (!isTauri()) return;
-  const window = getCurrentWindow();
-  if (action === "close") await window.close();
-  if (action === "minimize") await window.minimize();
-  if (action === "maximize") await window.toggleMaximize();
-}
-
 </script>
 
 <template>
-  <q-layout view="lHh Lpr lFf" class="desktop-shell">
+  <q-layout view="lHh Lpr lFf" class="desktop-shell" :class="{ 'rounded-window': native && !maximized && !fullscreen }">
     <div class="desktop-backdrop" aria-hidden="true">
       <img :src="defaultBackdrop" alt="" />
       <Transition name="backdrop-fade">
         <div v-if="backdropCover" :key="backdropCover" class="backdrop-cover"><img :src="backdropCover" alt="" /></div>
       </Transition>
     </div>
-    <q-drawer v-model="drawerOpen" show-if-above :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
-      <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" @select="selectNavigation" @window-action="windowAction" />
+    <q-drawer v-model="drawerOpen" show-if-above :behavior="native ? 'desktop' : 'default'" :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
+      <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" :native="native" :maximized="maximized" @select="selectNavigation" @window-action="windowAction" />
     </q-drawer>
     <q-page-container class="desktop-page-container">
       <q-page class="desktop-content-page" :style-fn="pageStyle">

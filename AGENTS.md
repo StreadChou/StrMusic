@@ -30,6 +30,7 @@ src/ui/desktop/pages/    桌面端主页、搜索页与歌单详情页
 src-tauri/               Rust 后端、Tauri 配置和平台工程
 src-tauri/src/search/    搜索命令、服务、模型及音乐源适配器
 src-tauri/src/           命令、服务、状态与平台适配代码
+src-tauri/src/desktop.rs  桌面托盘、主窗口生命周期与透明窗口配置
 src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
 public/                  静态资源与 favicon
@@ -77,6 +78,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 前端按“渲染进程逻辑层 / 渲染进程 UI 层”分层：`src/logic/` 只放跨平台可复用的状态、领域模型和用例；`src/ui/desktop/` 与 `src/ui/mobile/` 分别承载平台专属布局、样式和交互，二者不得互相依赖。UI 可以通过逻辑层公开的接口复用播放、队列和导航能力，但不能直接修改另一平台 UI 的组件状态。
 - 桌面壳层由左侧导航、可伸缩内容区和条件渲染的底部播放器组成；底部播放器仅在逻辑层存在当前曲目时挂载，不能使用固定定位或为不存在的播放器预留空白。
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。
+- 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
 - 主进程负责文件系统、媒体扫描、持久化和平台 API；渲染进程逻辑层负责播放队列、当前曲目、收藏等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，由前端通过 `search_music` Tauri command 调用。前端只负责搜索输入、路由、结果展示和分页。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。

@@ -8,8 +8,8 @@ defineProps({ canGoBack: Boolean, canGoForward: Boolean });
 </script>
 
 <template>
-  <header class="desktop-header">
-    <nav class="desktop-history-controls" aria-label="页面历史">
+  <header class="desktop-header" data-tauri-drag-region>
+    <nav class="desktop-history-controls" data-tauri-drag-region aria-label="页面历史">
       <button type="button" aria-label="后退" :disabled="!canGoBack" @click="emit('back')">
         <DesktopIcon name="back" />
       </button>
@@ -18,6 +18,5 @@ defineProps({ canGoBack: Boolean, canGoForward: Boolean });
       </button>
     </nav>
     <SearchField v-model="query" compact class="desktop-header-search" @search="emit('search', $event)" />
-    <span class="desktop-header-drag-region" data-tauri-drag-region aria-hidden="true"></span>
   </header>
 </template>

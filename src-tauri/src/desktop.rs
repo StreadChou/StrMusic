@@ -1,0 +1,88 @@
+use tauri::{
+    App, AppHandle, Builder, Context, Manager, WindowEvent, Wry,
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+};
+
+const MAIN_WINDOW: &str = "main";
+
+fn show_main_window(app: &AppHandle) -> tauri::Result<()> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    #[cfg(target_os = "macos")]
+    app.show()?;
+    window.show()?;
+    if window.is_minimized()? {
+        window.unminimize()?;
+    }
+    window.set_focus()
+}
+
+fn restore(app: &AppHandle) {
+    if let Err(error) = show_main_window(app) {
+        eprintln!("failed to restore StrMusic window: {error}");
+    }
+}
+
+fn setup_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray-quit", "退出 StrMusic", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let icon = app
+        .default_window_icon()
+        .ok_or("missing StrMusic tray icon")?;
+    TrayIconBuilder::new()
+        .icon(icon.clone())
+        .tooltip("StrMusic")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-show" => restore(app),
+            "tray-quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
+pub fn run(builder: Builder<Wry>, mut context: Context<Wry>) -> tauri::Result<()> {
+    let main = context
+        .config_mut()
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == MAIN_WINDOW)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    main.transparent = true;
+    main.background_color = None;
+    #[cfg(target_os = "macos")]
+    {
+        main.background_throttling =
+            Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+    }
+
+    let app = builder
+        .setup(setup_tray)
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                if let Err(error) = window.hide() {
+                    eprintln!("failed to hide StrMusic window: {error}");
+                }
+            }
+        })
+        .build(context)?;
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } = _event
+        {
+            restore(_app);
+        }
+    });
+    Ok(())
+}
