@@ -1,29 +1,18 @@
 <script setup>
-import { ref, watch } from "vue";
 import { searchPlatforms } from "../../../logic/searchService";
 import { useSearchResults } from "../../../logic/useSearchResults";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
-import SearchField from "../components/SearchField.vue";
 
 const props = defineProps({
   query: { type: String, required: true },
   source: { type: String, required: true },
 });
-const emit = defineEmits(["back", "search"]);
-const draft = ref(props.query);
+const emit = defineEmits(["search"]);
 const { page, loading, error, result, totalPages, changePage, retry } = useSearchResults(
   () => props.query,
   () => props.source,
 );
-watch(() => props.query, (query) => { draft.value = query; });
-
-function submit(query) {
-  draft.value = query;
-  if (query !== props.query) emit("search", query, props.source);
-  else if (!loading.value) void retry();
-}
-
 function formatDuration(seconds) {
   const value = Number(seconds) || 0;
   if (!value) return "—";
@@ -34,12 +23,6 @@ function formatDuration(seconds) {
 <template>
   <main class="search-page" aria-label="搜索结果">
     <header class="search-page-header">
-      <div class="search-toolbar">
-        <button class="search-back-button" type="button" aria-label="返回主页" @click="emit('back')">
-          <DesktopIcon name="back" />
-        </button>
-        <SearchField v-model="draft" class="search-toolbar-field" @search="submit" />
-      </div>
       <div class="search-query-line">
         <h1>{{ query }}</h1>
         <span v-if="!loading && !error && result?.total" class="search-count">本页 {{ result.items.length }} 首 · 共 {{ result.total }} 首</span>
