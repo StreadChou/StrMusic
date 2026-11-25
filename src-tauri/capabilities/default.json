@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities for the StrMusic main window",
+  "description": "Core capabilities and song search with cover previews for the StrMusic main window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-search-music", "allow-load-search-cover"]
 }

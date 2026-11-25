@@ -6,7 +6,7 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 
 前端负责界面、播放状态和用户交互；Rust/Tauri 侧负责文件系统访问、媒体扫描、持久化及平台相关能力。涉及系统 API 的功能应优先放在 Rust 侧，通过明确的 Tauri command 暴露给前端。
 
-当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
+当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
 
 ## 技术栈
 
@@ -25,7 +25,10 @@ Quasar 使用 UMD 资源方式加载，不引入 Quasar CLI 或 `@quasar/vite-pl
 
 ```text
 src/                     Vue 界面、Quasar 加载入口与全局样式
+src/logic/               跨平台搜索等渲染进程逻辑与服务封装
+src/ui/desktop/pages/    桌面端主页和搜索页
 src-tauri/               Rust 后端、Tauri 配置和平台工程
+src-tauri/src/search/    搜索命令、服务、模型及音乐源适配器
 src-tauri/src/           命令、服务、状态与平台适配代码
 src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
@@ -75,6 +78,8 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 桌面壳层由左侧导航、可伸缩内容区和条件渲染的底部播放器组成；底部播放器仅在逻辑层存在当前曲目时挂载，不能使用固定定位或为不存在的播放器预留空白。
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。
 - 主进程负责文件系统、媒体扫描、持久化和平台 API；渲染进程逻辑层负责播放队列、当前曲目、收藏等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
+- 音乐平台搜索请求和响应解析放在 Rust 主进程；各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，由前端通过 `search_music` Tauri command 调用。前端只负责搜索输入、路由、结果展示和分页。
+- 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。
 - 播放队列和当前播放状态必须有单一数据源，避免多个组件各自维护互相冲突的播放状态。
 - 所有原生能力通过 Rust 命令或封装后的服务调用；不要让组件直接散落 `invoke()` 字符串和未校验的参数。
 - 前后端命令参数与返回值应有明确类型，并保持命名一致。

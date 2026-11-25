@@ -1,0 +1,116 @@
+use super::models::CoverRef;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::{Client, Url, header::CONTENT_TYPE, redirect::Policy};
+use serde_json::Value;
+use std::{sync::OnceLock, time::Duration};
+
+const MAX_IMAGE_BYTES: usize = 1024 * 1024;
+const KUGOU_DETAILS_URL: &str = "https://m.kugou.com/app/i/getSongInfo.php";
+
+#[tauri::command]
+pub async fn load_search_cover(cover: CoverRef) -> Option<String> {
+    static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+    let client = CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .user_agent("StrMusic/0.1")
+                .timeout(Duration::from_secs(5))
+                .redirect(Policy::none())
+                .build()
+                .ok()
+        })
+        .as_ref()?;
+
+    match cover {
+        CoverRef::Image { url } => load_image(client, &url).await,
+        CoverRef::Kugou { hash } => {
+            if hash.len() != 32 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            let response = client
+                .get(KUGOU_DETAILS_URL)
+                .query(&[("cmd", "playInfo"), ("hash", &hash)])
+                .send()
+                .await
+                .ok()?;
+            let bytes = read_limited(response, MAX_IMAGE_BYTES).await?;
+            let details: Value = serde_json::from_slice(&bytes).ok()?;
+            for field in ["album_img", "imgUrl"] {
+                if let Some(url) = details[field].as_str()
+                    && let Some(image) = load_image(client, &url.replace("{size}", "150")).await
+                {
+                    return Some(image);
+                }
+            }
+            None
+        }
+    }
+}
+
+fn image_url(value: &str) -> Option<Url> {
+    let mut url = Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    match host {
+        "p1.music.126.net" | "p2.music.126.net" | "p3.music.126.net" | "p4.music.126.net" => {
+            url.set_query(Some("param=120y120"));
+        }
+        "img1.kuwo.cn"
+        | "img2.kuwo.cn"
+        | "img3.kuwo.cn"
+        | "img4.kuwo.cn"
+        | "imge.kugou.com"
+        | "singerimg.kugou.com"
+        | "y.gtimg.cn"
+        | "d.musicapp.migu.cn" => {}
+        _ => return None,
+    }
+    url.set_scheme("https").ok()?;
+    url.set_fragment(None);
+    Some(url)
+}
+
+async fn load_image(client: &Client, value: &str) -> Option<String> {
+    let response = client.get(image_url(value)?).send().await.ok()?;
+    let mime = match response
+        .headers()
+        .get(CONTENT_TYPE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .next()?
+        .trim()
+    {
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        "image/gif" => "image/gif",
+        _ => return None,
+    };
+    let bytes = read_limited(response, MAX_IMAGE_BYTES).await?;
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+async fn read_limited(mut response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|len| len > limit as u64)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > limit - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    (!bytes.is_empty()).then_some(bytes)
+}

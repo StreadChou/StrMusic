@@ -2,7 +2,7 @@
 
 StrMusic 是一个本地优先的音乐播放器，目标是使用同一套界面运行在桌面端（macOS、Windows、Linux）与移动端（Android、iOS）。
 
-项目目前处于初始化阶段，已完成应用骨架和空音乐库界面。本地音乐扫描、播放引擎、播放队列与数据持久化将在后续实现。
+项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索和搜索结果分页。本地音乐扫描、播放引擎、播放队列与数据持久化将在后续实现。
 
 ## 技术栈
 
@@ -42,7 +42,7 @@ pnpm dev
 pnpm dev:web
 ```
 
-浏览器模式会显示“浏览器预览模式”；通过 Tauri 启动时会显示运行时连接状态。
+浏览器模式只用于检查界面，真实音乐平台搜索需要 Tauri。
 
 ## 构建
 
@@ -71,9 +71,31 @@ public/                   静态资源与 favicon
 
 ## 当前界面
 
-初始化界面包含：
+当前界面包含：
 
 - 响应式桌面/移动端播放器布局
-- 音乐库、最近播放和播放列表空状态
+- 主页居中的音乐搜索入口
+- `#/search?query=...&source=kw` 搜索结果页：默认搜索酷我音乐，可切换酷狗音乐、QQ 音乐、网易云音乐或咪咕音乐；每次只查询一个平台
+- 歌曲列表展示标题（封面、歌名和专辑摘要）、歌手、专辑、喜欢占位和时长，并支持独立滚动和分页
 - 底部播放控制栏
-- 项目初始化说明弹窗
+
+## 搜索架构
+
+搜索请求和音乐平台交互全部在 Tauri Rust 侧完成，前端只通过 `search_music` 命令调用统一服务。
+
+```text
+src/ui/desktop/pages/SearchPage.vue
+  -> src/logic/searchService.js
+  -> Tauri invoke("search_music")
+  -> src-tauri/src/search/command.rs
+  -> src-tauri/src/search/service.rs
+     -> MusicSourceAdapter trait
+     -> KuwoAdapter / KugouAdapter / QqAdapter / NeteaseAdapter / MiguAdapter
+     -> 统一 SearchResponse
+```
+
+Rust 侧在 `src-tauri/src/search/` 下组织命令、模型、错误和服务。`adapters/` 按平台保存独立适配器及共享 HTTP 实现；新增平台应实现 `MusicSourceAdapter`、在 `adapters.rs` 注册并加入前端的平台选项。搜索接口未返回时长时，列表显示「—」。
+
+封面进入列表可视区域时，前端通过 `load_search_cover` 按需请求。Rust 只从已知 HTTPS 图片域名加载封面；封面缺失或加载失败时显示占位图，不影响搜索和分页。
+
+前端暂时只负责搜索输入、路由状态、结果展示和分页，不包含下载、播放或队列操作。

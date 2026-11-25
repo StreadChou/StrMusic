@@ -17,7 +17,7 @@
 html, body, #app { width: 100%; min-width: 320px; height: 100%; margin: 0; }
 body { overflow: hidden; background: var(--app-bg); color: var(--text); }
 button, input { font: inherit; }
-.q-layout { min-height: 100%; background: var(--app-bg); }
+.desktop-shell.q-layout { height: 100%; overflow: hidden; background: var(--app-bg); }
 .desktop-sidebar-drawer { border-right: 1px solid rgba(0, 0, 0, 0.2); background: var(--sidebar-bg) !important; }
 .desktop-sidebar { display: flex; height: 100%; flex-direction: column; padding: 0 12px 20px; background: var(--sidebar-bg); }
 .sidebar-windowbar { display: flex; height: 42px; align-items: center; gap: 13px; margin: 0 -12px; padding: 0 17px; border-bottom: 1px solid rgba(255, 255, 255, .05); }
@@ -42,8 +42,42 @@ button, input { font: inherit; }
 .sidebar-playlists button { width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: #aaaab4; font-size: 18px; cursor: pointer; }
 .sidebar-playlist-empty { margin: 0; padding: 8px 13px; color: #777783; font-size: 11px; line-height: 1.6; }
 .desktop-page-container { height: 100%; }
-.desktop-content-page { position: relative; display: flex; min-height: 100%; flex-direction: column; background: radial-gradient(circle at 90% 0%, rgba(90, 85, 125, .09), transparent 32%), var(--app-bg); }
+.desktop-content-page { position: relative; display: flex; height: 100%; min-width: 0; flex-direction: column; background: radial-gradient(circle at 90% 0%, rgba(90, 85, 125, .09), transparent 32%), var(--app-bg); }
 .desktop-drag-region { position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 34px; }
+.home-content { display: flex; flex: 1; align-items: center; justify-content: center; padding: 32px; }
+.home-search { max-width: 640px; }
+.search-page { display: flex; min-height: 0; min-width: 0; flex: 1; flex-direction: column; padding: 44px clamp(20px, 4vw, 42px) 22px; }
+.search-page-header { display: grid; grid-template-columns: minmax(0, 1fr); flex-shrink: 0; gap: 18px; margin-bottom: 14px; }
+.search-toolbar { display: flex; align-items: center; gap: 8px; }
+.search-toolbar-field { max-width: 480px; }
+.search-back-button { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .05); color: var(--muted); cursor: pointer; }
+.search-back-button:hover { background: rgba(255, 255, 255, .1); color: var(--text); }
+.search-query-line { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 12px; }
+.search-query-line h1 { min-width: 0; margin: 0; overflow: hidden; font-size: clamp(20px, 3vw, 28px); font-weight: 650; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.search-count { flex-shrink: 0; color: var(--muted); font-size: 12px; }
+.search-platforms { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.search-platforms button { padding: 0 2px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.search-platforms button:hover, .search-platforms button[aria-pressed="true"] { color: var(--text); }
+.search-platforms button[aria-pressed="true"] { border-bottom-color: var(--red); }
+.search-results { min-height: 0; flex: 1 1 0; overflow: auto; overscroll-behavior-y: contain; }
+.search-result-table { width: 100%; min-width: 460px; table-layout: fixed; border-collapse: separate; border-spacing: 0; color: #c4c4cc; font-size: 13px; }
+.search-result-table th, .search-result-table td { padding: 9px 12px; text-align: left; }
+.search-result-table th { position: sticky; z-index: 1; top: 0; border-bottom: 1px solid var(--line); background: var(--app-bg); color: var(--muted); font-weight: 600; }
+.search-result-table td, .search-song-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-result-table tbody tr:hover { background: rgba(255, 255, 255, .035); }
+.search-title-column { width: 40%; }
+.search-song { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.search-song-text { display: grid; min-width: 0; gap: 3px; }
+.search-song strong { color: var(--text); font-weight: 550; }
+.search-song-album { color: var(--muted); font-size: 12px; }
+.search-result-table .search-like-column { width: 54px; text-align: center; }
+.search-like-column .desktop-icon { width: 17px; height: 17px; margin: 0 auto; color: var(--muted); stroke-width: 1.6; }
+.search-duration-column { width: 64px; font-variant-numeric: tabular-nums; }
+.search-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); font-size: 13px; }
+.search-state-error button, .search-pagination button { padding: 7px 12px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgba(255, 255, 255, .04); color: var(--text); cursor: pointer; }
+.search-state-error button:hover, .search-pagination button:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
+.search-pagination { display: flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 18px; padding-top: 14px; color: var(--muted); font-size: 12px; }
+.search-pagination button:disabled { cursor: not-allowed; opacity: .4; }
 .content-heading { padding: 25px 42px 0; }
 .content-kicker { color: #73737e; font-family: "SFMono-Regular", monospace; font-size: 9px; letter-spacing: .16em; }
 .content-heading h1 { margin: 11px 0 0; font-size: clamp(26px, 3vw, 39px); font-weight: 600; letter-spacing: -0.05em; }
@@ -79,9 +113,11 @@ button, input { font: inherit; }
   .player-tools, .progress-slider { display: none; }
   .transport { align-items: flex-end; }
   .transport-button { display: none; }
+  .search-result-table th, .search-result-table td { padding-inline: 8px; }
 }
 @media (max-width: 450px) {
   .content-heading { padding-right: 16px; padding-left: 16px; }
+  .search-count { display: none; }
   .now-cover { width: 44px; height: 44px; }
   .play-button { width: 32px; height: 32px; }
 }

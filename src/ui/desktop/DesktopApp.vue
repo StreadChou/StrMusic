@@ -1,17 +1,49 @@
 <script setup>
-import { computed, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { usePlayerStore } from "../../logic/playerStore";
+import { defaultSearchSource, searchPlatforms } from "../../logic/searchService";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
-import DesktopIcon from "./components/DesktopIcon.vue";
+import HomePage from "./pages/HomePage.vue";
+import SearchPage from "./pages/SearchPage.vue";
 
 const player = usePlayerStore();
 const activeNav = ref("home");
 const drawerOpen = ref(true);
-const pageTitle = computed(() => player.navigationItems.find((entry) => entry.id === activeNav.value)?.label ?? "主页");
-function selectNavigation(id) { activeNav.value = id; }
+const searchRoute = ref({ query: "", source: defaultSearchSource });
+const pageStyle = () => ({ minHeight: 0 });
+
+function syncRoute() {
+  const [path, queryString] = window.location.hash.slice(1).split("?", 2);
+  const params = new URLSearchParams(queryString);
+  const query = path === "/search" ? params.get("query")?.trim() : "";
+  if (query) {
+    const source = searchPlatforms.find((platform) => platform.id === params.get("source"))?.id ?? defaultSearchSource;
+    searchRoute.value = { query, source };
+    activeNav.value = "search";
+  } else {
+    const navId = path.slice(1);
+    activeNav.value = player.navigationItems.some((item) => item.id === navId) ? navId : "home";
+  }
+}
+function navigate(hash) {
+  if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+  syncRoute();
+}
+function selectNavigation(id) {
+  navigate(id === "home" ? "#/" : `#/${id}`);
+}
+function openSearch(query, source = defaultSearchSource) {
+  const params = new URLSearchParams({ query, source });
+  navigate(`#/search?${params.toString()}`);
+}
+onMounted(() => {
+  syncRoute();
+  window.addEventListener("popstate", syncRoute);
+});
+onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
 
 async function windowAction(action) {
   if (!isTauri()) return;
@@ -19,10 +51,6 @@ async function windowAction(action) {
   if (action === "close") await window.close();
   if (action === "minimize") await window.minimize();
   if (action === "maximize") await window.toggleMaximize();
-}
-
-function showTestPlayer() {
-  player.play({ title: "示例歌曲", artist: "StrMusic Demo" });
 }
 
 </script>
@@ -33,11 +61,18 @@ function showTestPlayer() {
       <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" @select="selectNavigation" @window-action="windowAction" />
     </q-drawer>
     <q-page-container class="desktop-page-container">
-      <q-page class="desktop-content-page">
+      <q-page class="desktop-content-page" :style-fn="pageStyle">
         <span class="desktop-drag-region" data-tauri-drag-region aria-label="窗口拖动区域"></span>
-        <main class="empty-content" aria-label="内容区域">
-          <div class="content-heading"><span class="content-kicker">DESKTOP / {{ activeNav.toUpperCase() }}</span><h1>{{ pageTitle }}</h1></div>
-          <div class="empty-content-center"><span class="empty-content-mark">✦</span><p>内容区域</p><button class="test-player-button" type="button" @click="showTestPlayer">显示测试播放器</button></div>
+        <HomePage v-if="activeNav === 'home'" @search="openSearch" />
+        <SearchPage
+          v-else-if="activeNav === 'search'"
+          :query="searchRoute.query"
+          :source="searchRoute.source"
+          @back="selectNavigation('home')"
+          @search="openSearch"
+        />
+        <main v-else class="empty-content-center" aria-label="内容区域">
+          {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
         </main>
       </q-page>
     </q-page-container>

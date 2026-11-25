@@ -1,3 +1,8 @@
 fn main() {
-    tauri_build::build()
+    let commands = tauri_build::AppManifest::new().commands(&["search_music", "load_search_cover"]);
+    let attributes = tauri_build::Attributes::new().app_manifest(commands);
+    if let Err(error) = tauri_build::try_build(attributes) {
+        eprintln!("{error:#}");
+        std::process::exit(1);
+    }
 }

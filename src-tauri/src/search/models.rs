@@ -1,0 +1,48 @@
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_PAGE_SIZE: u32 = 20;
+pub const MAX_PAGE_SIZE: u32 = 50;
+pub const DEFAULT_SOURCE: &str = "kw";
+
+#[derive(Debug, Deserialize)]
+pub struct SearchRequest {
+    pub query: String,
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchResponse {
+    pub query: String,
+    pub page: u32,
+    pub page_size: u32,
+    pub total: u32,
+    pub total_pages: u32,
+    pub items: Vec<MusicItem>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct MusicItem {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_seconds: u32,
+    pub source: String,
+    pub source_name: String,
+    pub cover: Option<CoverRef>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CoverRef {
+    Image { url: String },
+    Kugou { hash: String },
+}
+
+impl CoverRef {
+    pub fn image(url: String) -> Option<Self> {
+        (!url.is_empty()).then_some(Self::Image { url })
+    }
+}
