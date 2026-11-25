@@ -3,6 +3,7 @@ mod kugou;
 mod kuwo;
 mod migu;
 mod netease;
+pub(crate) mod playlist;
 mod qq;
 
 use crate::search::{

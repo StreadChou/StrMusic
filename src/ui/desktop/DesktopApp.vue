@@ -1,14 +1,15 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { usePlayerStore } from "../../logic/playerStore";
-import { defaultSearchSource, defaultSearchType, searchPlatforms } from "../../logic/searchService";
+import { defaultSearchSource, defaultSearchType, loadSearchCover, searchPlatforms } from "../../logic/searchService";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopHeader from "./components/DesktopHeader.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
 import HomePage from "./pages/HomePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
+import PlaylistPage from "./pages/PlaylistPage.vue";
 
 const player = usePlayerStore();
 const activeNav = ref("home");
@@ -18,12 +19,31 @@ const headerQuery = ref("");
 const canGoBack = ref(false);
 const canGoForward = ref(false);
 const pageStyle = () => ({ minHeight: 0 });
+const playlist = ref(null);
+const coverImage = ref(null);
+watch(playlist, async (current, _, onCleanup) => {
+  let active = true;
+  onCleanup(() => { active = false; });
+  coverImage.value = null;
+  if (!current?.cover) return;
+  const image = await loadSearchCover(current.cover);
+  if (active) coverImage.value = image;
+}, { flush: "sync" });
 
 function syncRoute() {
   const state = window.history.state;
   canGoBack.value = Boolean(state?.canGoBack);
   canGoForward.value = Boolean(state?.canGoForward);
   const [path, queryString] = window.location.hash.slice(1).split("?", 2);
+  const detail = /^\/playlist\/(kw|kg|tx|wy|mg)\/(\d{1,20})$/.exec(path);
+  if (detail) {
+    const [, source, id] = detail;
+    const saved = state?.playlist;
+    playlist.value = saved?.source === source && saved.id === id ? saved : { source, id, title: "歌单详情" };
+    activeNav.value = "playlist-detail";
+    return;
+  }
+  playlist.value = null;
   if (path === "/search") {
     const params = new URLSearchParams(queryString);
     const saved = state?.search;
@@ -56,6 +76,9 @@ function goForward() {
 function selectNavigation(id) {
   navigate(id === "home" ? "#/" : `#/${id}`);
 }
+function openPlaylist(item) {
+  navigate(`#/playlist/${item.source}/${item.id}`, { playlist: toRaw(item) });
+}
 function openSearch(query, source = searchRoute.value.source || defaultSearchSource, searchType = searchRoute.value.searchType || defaultSearchType) {
   const search = { query, source, searchType };
   if (activeNav.value === "search") {
@@ -83,7 +106,8 @@ async function windowAction(action) {
 </script>
 
 <template>
-  <q-layout view="lHh Lpr lFf" class="desktop-shell">
+  <q-layout view="lHh Lpr lFf" class="desktop-shell" :class="{ 'playlist-theme': playlist }">
+    <div v-if="playlist" class="playlist-backdrop" aria-hidden="true"><img v-if="coverImage" :src="coverImage" alt="" /></div>
     <q-drawer v-model="drawerOpen" show-if-above :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
       <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" @select="selectNavigation" @window-action="windowAction" />
     </q-drawer>
@@ -99,14 +123,17 @@ async function windowAction(action) {
         />
         <HomePage v-if="activeNav === 'home'" />
         <SearchPage
-          v-else-if="activeNav === 'search' && searchRoute.query"
+          v-if="(activeNav === 'search' || playlist) && searchRoute.query"
+          v-show="activeNav === 'search'"
           :query="searchRoute.query"
           :source="searchRoute.source"
           :search-type="searchRoute.searchType"
           @search="openSearch"
+          @open-playlist="openPlaylist"
         />
-        <main v-else-if="activeNav === 'search'" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
-        <main v-else class="empty-content-center" aria-label="内容区域">
+        <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" />
+        <main v-else-if="activeNav === 'search' && !searchRoute.query" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
+        <main v-else-if="activeNav !== 'search' && activeNav !== 'home'" class="empty-content-center" aria-label="内容区域">
           {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
         </main>
       </q-page>

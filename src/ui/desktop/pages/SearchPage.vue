@@ -9,7 +9,7 @@ const props = defineProps({
   source: { type: String, required: true },
   searchType: { type: String, required: true },
 });
-const emit = defineEmits(["search"]);
+const emit = defineEmits(["search", "open-playlist"]);
 const { page, loading, error, result, totalPages, changePage, retry } = useSearchResults(
   () => props.query,
   () => props.source,
@@ -81,10 +81,10 @@ function formatDuration(seconds) {
     </section>
     <section v-else class="search-results" aria-label="歌单列表" tabindex="0">
       <div class="search-playlist-grid">
-        <article v-for="playlist in result.playlists" :key="`${playlist.source}-${playlist.id}`" class="search-playlist-card">
+        <button v-for="playlist in result.playlists" :key="`${playlist.source}-${playlist.id}`" type="button" class="search-playlist-card" @click="emit('open-playlist', playlist)">
           <SearchCover :cover="playlist.cover" />
-          <div class="search-playlist-text"><strong :title="playlist.title">{{ playlist.title }}</strong><span>{{ playlist.author || '未知作者' }}</span><small>{{ playlist.song_count || 0 }} 首歌曲</small></div>
-        </article>
+          <span class="search-playlist-text"><strong :title="playlist.title">{{ playlist.title }}</strong><span>{{ playlist.author || '未知作者' }}</span><small>{{ playlist.song_count || 0 }} 首歌曲</small></span>
+        </button>
       </div>
     </section>
 

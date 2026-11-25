@@ -18,6 +18,15 @@ html, body, #app { width: 100%; min-width: 320px; height: 100%; margin: 0; }
 body { overflow: hidden; background: var(--app-bg); color: var(--text); }
 button, input { font: inherit; }
 .desktop-shell.q-layout { height: 100%; overflow: hidden; background: var(--app-bg); }
+.desktop-shell.playlist-theme { isolation: isolate; }
+.playlist-backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: #30333d; }
+.playlist-backdrop img { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; filter: blur(68px) saturate(1.15); }
+.playlist-backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(170deg, rgba(10,12,17,.43), rgba(14,15,22,.68) 50%, rgba(14,15,22,.95)); }
+.playlist-theme .desktop-content-page, .playlist-theme .desktop-sidebar { background: transparent; }
+.playlist-theme .q-drawer { background: transparent; }
+.playlist-theme .desktop-sidebar-drawer { background: rgba(16,17,22,.33) !important; }
+.playlist-theme .desktop-header { background: rgba(16,17,22,.12); }
+.playlist-theme .desktop-player-bar { background: rgba(16,17,22,.55); }
 .desktop-sidebar-drawer { border-right: 1px solid rgba(0, 0, 0, 0.2); background: var(--sidebar-bg) !important; }
 .desktop-sidebar { display: flex; height: 100%; flex-direction: column; padding: 0 12px 20px; background: var(--sidebar-bg); }
 .sidebar-windowbar { display: flex; height: 42px; align-items: center; gap: 13px; margin: 0 -12px; padding: 0 17px; }
@@ -83,7 +92,7 @@ button, input { font: inherit; }
 .search-song-album { color: var(--muted); font-size: 12px; }
 .search-result-table .search-like-column { width: 54px; text-align: center; }
 .search-playlist-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-.search-playlist-card { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .025); }
+.search-playlist-card { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .025); text-align: left; color: inherit; cursor: pointer; }
 .search-playlist-card:hover { background: rgba(255, 255, 255, .06); }
 .search-playlist-card .song-cover { width: 56px; height: 56px; flex-basis: 56px; }
 .search-playlist-text { display: grid; min-width: 0; gap: 4px; }
