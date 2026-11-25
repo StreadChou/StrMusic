@@ -3,6 +3,7 @@ use crate::search::models::CoverRef;
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::time::Duration;
 
 const PAGE_SIZE: u32 = 50;
@@ -69,7 +70,12 @@ pub async fn load_playlist_tracks(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "无法创建歌单请求")?;
-    let paged = matches!(source, Source::Kw | Source::Mg);
+    let paged = !matches!(source, Source::Tx);
+    let page_size = if matches!(source, Source::Kg) {
+        500
+    } else {
+        PAGE_SIZE
+    };
     if !paged && page != 1 {
         return Err("此歌单不支持指定页码".into());
     }
@@ -77,36 +83,95 @@ pub async fn load_playlist_tracks(
         Source::Kw => client.get(format!("https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid={id}&pn={}&rn={PAGE_SIZE}&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1", page-1)),
         Source::Mg => client.get(format!("https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?playlistId={id}&pageNo={page}&pageSize={PAGE_SIZE}")),
         Source::Tx => client.get(format!("https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid={id}&format=json&inCharset=utf8&outCharset=utf-8&platform=yqq.json")).header(reqwest::header::REFERER,"https://y.qq.com/"),
-        Source::Wy => client.get(format!("https://music.163.com/api/playlist/detail?id={id}")),
-        Source::Kg => client.get(format!("https://www.kugou.com/yy/special/single/{id}.html")),
+        Source::Wy => return netease_tracks(&client, &id, page).await,
+        Source::Kg => client.get(format!("https://mobiles.kugou.com/api/v3/special/song?specialid={id}&page={page}&pagesize={page_size}&version=9108&plat=0")),
     };
     let body = read_body(request).await?;
     let (rows, total) = parse_list(source, &body)?;
     let next_page =
-        (paged && !rows.is_empty() && total.is_some_and(|count| count > page * PAGE_SIZE))
+        (paged && !rows.is_empty() && total.is_some_and(|count| count > page * page_size))
             .then_some(page + 1);
     let tracks = rows.iter().filter_map(|row| track(source, row)).collect();
     Ok(TrackPage { tracks, next_page })
 }
 
+#[derive(Deserialize, Serialize)]
+struct SongId {
+    id: u64,
+}
+
+async fn netease_tracks(client: &Client, id: &str, page: u32) -> Result<TrackPage, String> {
+    const TRACKS_PER_PAGE: usize = 1000;
+    const DETAIL_BATCH: usize = 100;
+
+    #[derive(Deserialize)]
+    struct Manifest {
+        #[serde(rename = "trackIds")]
+        track_ids: Vec<SongId>,
+    }
+    #[derive(Deserialize)]
+    struct PlaylistResponse {
+        code: i32,
+        playlist: Option<Manifest>,
+    }
+
+    let request = client
+        .get("https://music.163.com/api/v3/playlist/detail")
+        .query(&[("id", id), ("n", "0"), ("s", "0")]);
+    let response: PlaylistResponse = serde_json::from_slice(&read_body(request).await?)
+        .map_err(|_| "无法解析网易云歌单曲目编号")?;
+    let manifest = response
+        .playlist
+        .filter(|_| response.code == 200)
+        .ok_or("网易云歌单不存在、未公开或暂不可用")?;
+    let start = (page as usize - 1) * TRACKS_PER_PAGE;
+    let mut tracks = Vec::new();
+    let end = (start + TRACKS_PER_PAGE).min(manifest.track_ids.len());
+    for batch in manifest
+        .track_ids
+        .get(start..end)
+        .unwrap_or_default()
+        .chunks(DETAIL_BATCH)
+    {
+        let ids = serde_json::to_string(batch).map_err(|_| "无法生成网易云曲目请求")?;
+        let request = client
+            .get("https://music.163.com/api/v3/song/detail")
+            .query(&[("c", ids)]);
+        let response: Value = serde_json::from_slice(&read_body(request).await?)
+            .map_err(|_| "无法解析网易云歌曲详情")?;
+        let songs = response["songs"]
+            .as_array()
+            .filter(|_| response["code"] == 200)
+            .ok_or("网易云歌曲详情暂不可用")?;
+        let by_id: HashMap<_, _> = songs
+            .iter()
+            .filter_map(|song| Some((song["id"].as_u64()?, song)))
+            .collect();
+        tracks.extend(
+            batch
+                .iter()
+                .filter_map(|entry| track(Source::Wy, by_id.get(&entry.id)?)),
+        );
+    }
+    Ok(TrackPage {
+        tracks,
+        next_page: (start + TRACKS_PER_PAGE < manifest.track_ids.len()).then_some(page + 1),
+    })
+}
+
 fn parse_list(source: Source, body: &[u8]) -> Result<(Vec<Value>, Option<u32>), String> {
     let text = String::from_utf8_lossy(body);
-    if matches!(source, Source::Kg) {
-        let (_, data) = text
-            .split_once("var data=")
-            .ok_or("酷狗未返回公开曲目列表")?;
-        let mut decoder = serde_json::Deserializer::from_str(data.trim_start());
-        let rows = Vec::<Value>::deserialize(&mut decoder).map_err(|_| "无法读取酷狗曲目列表")?;
-        return Ok((rows, None));
-    }
     let mut json: Value = serde_json::from_str(&text).map_err(|_| "无法解析平台返回的歌单")?;
     let (list_path, total) = match source {
+        Source::Kg if json["errcode"] == 0 => (
+            "/data/info",
+            Some(parse_u32(&json["data"]["total"]).ok_or("酷狗未返回歌单总数")?),
+        ),
         Source::Kw if json["result"] == "ok" => ("/musiclist", parse_u32(&json["total"])),
         Source::Mg if json["code"] == "000000" => {
             ("/data/songList", parse_u32(&json["data"]["totalCount"]))
         }
         Source::Tx if json["code"] == 0 => ("/cdlist/0/songlist", None),
-        Source::Wy if json["code"] == 200 => ("/result/tracks", None),
         _ => return Err("歌单不存在、未公开或平台暂不可用".into()),
     };
     let rows = json
@@ -161,19 +226,21 @@ fn track(source: Source, row: &Value) -> Option<Track> {
         Source::Wy => (
             field("id"),
             field("name"),
-            artist_names(&row["artists"]),
-            value_string(&row["album"], &["name"]),
-            value_u32(&row["duration"]) / 1000,
-            CoverRef::image(value_string(&row["album"], &["picUrl"])),
+            artist_names(&row["ar"]),
+            value_string(&row["al"], &["name"]),
+            value_u32(&row["dt"]) / 1000,
+            CoverRef::image(value_string(&row["al"], &["picUrl"])),
         ),
         Source::Kg => {
             let hash = field("hash");
+            let filename = field("filename");
+            let (artist, title) = filename.split_once(" - ").unwrap_or(("", &filename));
             (
-                field("album_audio_id"),
-                field("songname"),
-                field("singername"),
-                field("album_name"),
-                value_u32(&row["timelength"]) / 1000,
+                value_string(row, &["album_audio_id", "audio_id", "hash"]),
+                title.trim().to_owned(),
+                artist.trim().to_owned(),
+                value_string(row, &["album_name", "remark"]),
+                value_u32(&row["duration"]),
                 (!hash.is_empty()).then_some(CoverRef::Kugou { hash }),
             )
         }

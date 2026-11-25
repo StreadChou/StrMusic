@@ -1,9 +1,11 @@
 <script setup>
+import { ref } from "vue";
 import { usePlaylistTracks } from "../../../logic/usePlaylistTracks";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
 
 const props = defineProps({ playlist: { type: Object, required: true }, image: { type: String, default: null } });
+const scrollArea = ref(null);
 const { tracks, loading, error, nextPage, load } = usePlaylistTracks(props.playlist.source, props.playlist.id);
 function duration(seconds) {
   return seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '—';
@@ -11,7 +13,7 @@ function duration(seconds) {
 </script>
 
 <template>
-  <main class="playlist-page" aria-label="歌单详情">
+  <main ref="scrollArea" class="playlist-page" aria-label="歌单详情">
     <header class="playlist-hero">
       <div class="hero-art"><img v-if="image" :src="image" alt="" /><DesktopIcon v-else name="playlist" /></div>
       <div class="hero-info">
@@ -25,13 +27,14 @@ function duration(seconds) {
         </div>
       </div>
     </header>
-    <table v-if="tracks.length" class="playlist-tracks" aria-label="歌单曲目">
-      <thead><tr><th scope="col">#</th><th scope="col">标题</th><th scope="col">专辑</th><th scope="col">时长</th></tr></thead>
-      <tbody><tr v-for="(track, index) in tracks" :key="`${index}-${track.id}`">
+    <q-virtual-scroll v-if="tracks.length" type="table" flat square separator="none" class="playlist-tracks" aria-label="歌单曲目"
+      :items="tracks" :scroll-target="scrollArea" :virtual-scroll-item-size="52" :table-colspan="4">
+      <template #before><thead><tr><th scope="col">#</th><th scope="col">标题</th><th scope="col">专辑</th><th scope="col">时长</th></tr></thead></template>
+      <template #default="{ item: track, index }"><tr :key="`${index}-${track.id}`">
         <td>{{ index + 1 }}</td><td><div class="track-info"><SearchCover :cover="track.cover" /><div><strong>{{ track.title }}</strong><small>{{ track.artist || '未知歌手' }}</small></div></div></td>
         <td :title="track.album">{{ track.album || '—' }}</td><td>{{ duration(track.duration_seconds) }}</td>
-      </tr></tbody>
-    </table>
+      </tr></template>
+    </q-virtual-scroll>
     <div class="track-status" aria-live="polite">
       <span v-if="loading">正在加载曲目…</span>
       <template v-else-if="error">{{ error }} <button type="button" @click="load">重试</button></template>
@@ -57,7 +60,8 @@ function duration(seconds) {
 .hero-actions button, .track-status button { display: inline-flex; align-items: center; gap: 6px; color: white; background: #ffffff19; border: 1px solid #ffffff26; border-radius: 7px; padding: 7px 12px; font-size: 13px; }
 .hero-actions button:first-child { background: var(--red); border-color: transparent; }
 .hero-actions .desktop-icon { width: 15px; height: 15px; }
-.playlist-tracks { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.playlist-tracks { background: transparent; box-shadow: none; }
+.playlist-tracks :deep(table) { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
 .playlist-tracks th, .playlist-tracks td { padding: 7px 9px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .playlist-tracks th { border-bottom: 1px solid var(--line); font-size: 12px; color: #bfbfc6; font-weight: 500; }
 .playlist-tracks th:first-child { width: 42px; }

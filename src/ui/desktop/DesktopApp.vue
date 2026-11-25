@@ -21,13 +21,31 @@ const canGoForward = ref(false);
 const pageStyle = () => ({ minHeight: 0 });
 const playlist = ref(null);
 const coverImage = ref(null);
+const backdropCover = ref(null);
+const defaultBackdrop = `${import.meta.env.BASE_URL}background.webp`;
 watch(playlist, async (current, _, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
   coverImage.value = null;
-  if (!current?.cover) return;
-  const image = await loadSearchCover(current.cover);
-  if (active) coverImage.value = image;
+  if (!current?.cover) {
+    backdropCover.value = null;
+    return;
+  }
+  let image = null;
+  try {
+    image = await loadSearchCover(current.cover);
+    if (active && image) {
+      const preview = new Image();
+      preview.src = image;
+      await preview.decode();
+    }
+  } catch {
+    image = null;
+  }
+  if (active) {
+    coverImage.value = image;
+    backdropCover.value = image;
+  }
 }, { flush: "sync" });
 
 function syncRoute() {
@@ -106,8 +124,13 @@ async function windowAction(action) {
 </script>
 
 <template>
-  <q-layout view="lHh Lpr lFf" class="desktop-shell" :class="{ 'playlist-theme': playlist }">
-    <div v-if="playlist" class="playlist-backdrop" aria-hidden="true"><img v-if="coverImage" :src="coverImage" alt="" /></div>
+  <q-layout view="lHh Lpr lFf" class="desktop-shell">
+    <div class="desktop-backdrop" aria-hidden="true">
+      <img :src="defaultBackdrop" alt="" />
+      <Transition name="backdrop-fade">
+        <div v-if="backdropCover" :key="backdropCover" class="backdrop-cover"><img :src="backdropCover" alt="" /></div>
+      </Transition>
+    </div>
     <q-drawer v-model="drawerOpen" show-if-above :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
       <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" @select="selectNavigation" @window-action="windowAction" />
     </q-drawer>
