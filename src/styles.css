@@ -87,7 +87,7 @@ button, input { font: inherit; }
 .search-results { min-height: 0; flex: 1 1 0; overflow: auto; overscroll-behavior-y: contain; }
 .search-result-table { width: 100%; min-width: 460px; table-layout: fixed; border-collapse: separate; border-spacing: 0; color: #c4c4cc; font-size: 13px; }
 .search-result-table th, .search-result-table td { padding: 9px 12px; text-align: left; }
-.search-result-table th { position: sticky; z-index: 1; top: 0; border-bottom: 1px solid var(--line); background: var(--app-bg); color: var(--muted); font-weight: 600; }
+.search-result-table th { position: sticky; z-index: 1; top: 0; border-bottom: 1px solid var(--line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--muted); font-weight: 600; }
 .search-result-table td, .search-song-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-result-table tbody tr:hover { background: rgba(255, 255, 255, .035); }
 .search-title-column { width: 40%; }
