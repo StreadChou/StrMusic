@@ -15,47 +15,56 @@ const activeNav = ref("home");
 const drawerOpen = ref(true);
 const searchRoute = ref({ query: "", source: defaultSearchSource, searchType: defaultSearchType });
 const headerQuery = ref("");
-const routeHistory = ref([window.location.hash || "#/"]);
-const routeHistoryIndex = ref(0);
+const canGoBack = ref(false);
+const canGoForward = ref(false);
 const pageStyle = () => ({ minHeight: 0 });
 
 function syncRoute() {
-  const currentHash = window.location.hash || "#/";
-  const knownIndex = routeHistory.value.lastIndexOf(currentHash);
-  if (knownIndex >= 0) routeHistoryIndex.value = knownIndex;
+  const state = window.history.state;
+  canGoBack.value = Boolean(state?.canGoBack);
+  canGoForward.value = Boolean(state?.canGoForward);
   const [path, queryString] = window.location.hash.slice(1).split("?", 2);
-  const params = new URLSearchParams(queryString);
-  const query = path === "/search" ? params.get("query")?.trim() : "";
-  if (query) {
-    const source = searchPlatforms.find((platform) => platform.id === params.get("source"))?.id ?? defaultSearchSource;
-    const searchType = params.get("type") === "playlist" ? "playlist" : defaultSearchType;
-    searchRoute.value = { query, source, searchType };
-    headerQuery.value = query;
+  if (path === "/search") {
+    const params = new URLSearchParams(queryString);
+    const saved = state?.search;
+    const query = params.get("query")?.trim() ?? saved?.query ?? "";
+    const sourceId = params.get("source") ?? saved?.source;
+    const source = searchPlatforms.find((platform) => platform.id === sourceId)?.id ?? defaultSearchSource;
+    const searchType = (params.get("type") ?? saved?.searchType) === "playlist" ? "playlist" : defaultSearchType;
+    const search = { query, source, searchType };
+    if (queryString !== undefined) window.history.replaceState({ ...state, search }, "", "#/search");
+    searchRoute.value = search;
+    headerQuery.value = search.query;
     activeNav.value = "search";
   } else {
     const navId = path.slice(1);
     activeNav.value = player.navigationItems.some((item) => item.id === navId) ? navId : "home";
   }
 }
-function navigate(hash) {
-  if (window.location.hash !== hash) window.history.pushState(null, "", hash);
-  routeHistory.value = routeHistory.value.slice(0, routeHistoryIndex.value + 1);
-  if (routeHistory.value.at(-1) !== hash) routeHistory.value.push(hash);
-  routeHistoryIndex.value = routeHistory.value.length - 1;
+function navigate(hash, state = {}) {
+  if ((window.location.hash || "#/") === hash) return;
+  window.history.replaceState({ ...window.history.state, canGoForward: true }, "");
+  window.history.pushState({ ...state, canGoBack: true }, "", hash);
   syncRoute();
 }
 function goBack() {
-  if (routeHistoryIndex.value > 0) window.history.back();
+  if (canGoBack.value) window.history.back();
 }
 function goForward() {
-  if (routeHistoryIndex.value < routeHistory.value.length - 1) window.history.forward();
+  if (canGoForward.value) window.history.forward();
 }
 function selectNavigation(id) {
   navigate(id === "home" ? "#/" : `#/${id}`);
 }
 function openSearch(query, source = searchRoute.value.source || defaultSearchSource, searchType = searchRoute.value.searchType || defaultSearchType) {
-  const params = new URLSearchParams({ query, source, type: searchType });
-  navigate(`#/search?${params.toString()}`);
+  const search = { query, source, searchType };
+  if (activeNav.value === "search") {
+    window.history.replaceState({ ...window.history.state, search }, "");
+    searchRoute.value = search;
+    headerQuery.value = query;
+  } else {
+    navigate("#/search", { search });
+  }
 }
 onMounted(() => {
   syncRoute();
@@ -82,20 +91,21 @@ async function windowAction(action) {
       <q-page class="desktop-content-page" :style-fn="pageStyle">
         <DesktopHeader
           v-model="headerQuery"
-          :can-go-back="routeHistoryIndex > 0"
-          :can-go-forward="routeHistoryIndex < routeHistory.length - 1"
+          :can-go-back="canGoBack"
+          :can-go-forward="canGoForward"
           @back="goBack"
           @forward="goForward"
           @search="openSearch"
         />
         <HomePage v-if="activeNav === 'home'" />
         <SearchPage
-          v-else-if="activeNav === 'search'"
+          v-else-if="activeNav === 'search' && searchRoute.query"
           :query="searchRoute.query"
           :source="searchRoute.source"
           :search-type="searchRoute.searchType"
           @search="openSearch"
         />
+        <main v-else-if="activeNav === 'search'" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
         <main v-else class="empty-content-center" aria-label="内容区域">
           {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
         </main>

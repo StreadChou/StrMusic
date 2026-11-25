@@ -2,7 +2,7 @@
 import SearchField from "./SearchField.vue";
 import DesktopIcon from "./DesktopIcon.vue";
 
-const emit = defineEmits(["search"]);
+const emit = defineEmits(["search", "back", "forward"]);
 const query = defineModel({ type: String, required: true });
 defineProps({ canGoBack: Boolean, canGoForward: Boolean });
 </script>
