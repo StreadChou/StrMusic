@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from "vue";
 import { searchMusic } from "./searchService";
 
-export function useSearchResults(getQuery, getSource) {
+export function useSearchResults(getQuery, getSource, getSearchType) {
   const page = ref(1);
   const loading = ref(false);
   const error = ref("");
@@ -16,7 +16,7 @@ export function useSearchResults(getQuery, getSource) {
     loading.value = true;
     error.value = "";
     try {
-      const response = await searchMusic({ query: getQuery(), source: getSource(), page: targetPage });
+      const response = await searchMusic({ query: getQuery(), source: getSource(), searchType: getSearchType(), page: targetPage });
       if (id !== requestId) return;
       if (targetPage > response.total_pages) return load(response.total_pages);
       result.value = response;
@@ -34,7 +34,7 @@ export function useSearchResults(getQuery, getSource) {
     }
   }
 
-  watch([getQuery, getSource], () => {
+  watch([getQuery, getSource, getSearchType], () => {
     result.value = null;
     page.value = 1;
     void load(1);

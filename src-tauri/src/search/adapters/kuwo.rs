@@ -1,10 +1,10 @@
 use super::{
     MusicSourceAdapter, SourceSearchResult,
-    base::{SourceAdapterBase, value_string, value_u32},
+    base::{SourceAdapterBase, search_rows, value_string, value_u32},
 };
 use crate::search::{
     error::SearchError,
-    models::{CoverRef, MusicItem},
+    models::{CoverRef, MusicItem, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -45,6 +45,7 @@ impl MusicSourceAdapter for KuwoAdapter {
             return Ok(SourceSearchResult {
                 items: Vec::new(),
                 total: 0,
+                playlists: Vec::new(),
             });
         }
         let total = value_u32(&body["TOTAL"]);
@@ -52,6 +53,7 @@ impl MusicSourceAdapter for KuwoAdapter {
             return Ok(SourceSearchResult {
                 items: Vec::new(),
                 total,
+                playlists: Vec::new(),
             });
         }
         let list = body["abslist"]
@@ -88,6 +90,52 @@ impl MusicSourceAdapter for KuwoAdapter {
                 })
             })
             .collect();
-        Ok(SourceSearchResult { items, total })
+        Ok(SourceSearchResult {
+            items,
+            total,
+            playlists: Vec::new(),
+        })
+    }
+
+    async fn search_typed(
+        &self,
+        query: &str,
+        page: u32,
+        page_size: u32,
+        search_type: &str,
+    ) -> Result<SourceSearchResult, SearchError> {
+        if search_type == "music" {
+            return self.search(query, page, page_size).await;
+        }
+        let url = format!(
+            "https://search.kuwo.cn/r.s?all={}&pn={}&rn={}&rformat=json&encoding=utf8&ver=mbox&vipver=MUSIC_8.7.7.0_BCS37&plat=pc&devid=28156413&ft=playlist&pay=0&needliveshow=0",
+            urlencoding::encode(query),
+            page.saturating_sub(1),
+            page_size
+        );
+        let body = self.base.get_json5(&url).await?;
+        let (total, rows) = search_rows(&body, "TOTAL", "abslist")?;
+        let playlists = rows
+            .iter()
+            .filter_map(|item| {
+                let id = value_string(item, &["playlistid"]);
+                let title = value_string(item, &["name"]);
+                (!id.is_empty() && !title.is_empty()).then(|| PlaylistItem {
+                    id,
+                    title,
+                    author: value_string(item, &["nickname"]),
+                    description: value_string(item, &["intro"]),
+                    song_count: value_u32(&item["songnum"]),
+                    source: self.id().to_owned(),
+                    source_name: self.name().to_owned(),
+                    cover: CoverRef::image(value_string(item, &["pic", "hts_pic"])),
+                })
+            })
+            .collect();
+        Ok(SourceSearchResult {
+            items: Vec::new(),
+            total,
+            playlists,
+        })
     }
 }

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::search::{
     error::SearchError,
-    models::{CoverRef, MusicItem},
+    models::{CoverRef, MusicItem, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -50,6 +50,7 @@ impl MusicSourceAdapter for KugouAdapter {
             return Ok(SourceSearchResult {
                 items: Vec::new(),
                 total,
+                playlists: Vec::new(),
             });
         }
         let list = data["lists"]
@@ -64,9 +65,10 @@ impl MusicSourceAdapter for KugouAdapter {
                     return None;
                 }
                 let hash = value_string(item, &["FileHash"]);
-                let cover =
-                    CoverRef::image(value_string(item, &["AlbumImage"]).replace("{size}", "150"))
-                        .or_else(|| (!hash.is_empty()).then_some(CoverRef::Kugou { hash }));
+                let cover = CoverRef::image(
+                    value_string(item, &["AlbumImage", "Image"]).replace("{size}", "150"),
+                )
+                .or_else(|| (!hash.is_empty()).then_some(CoverRef::Kugou { hash }));
                 Some(MusicItem {
                     id,
                     title,
@@ -79,6 +81,59 @@ impl MusicSourceAdapter for KugouAdapter {
                 })
             })
             .collect();
-        Ok(SourceSearchResult { items, total })
+        Ok(SourceSearchResult {
+            items,
+            total,
+            playlists: Vec::new(),
+        })
+    }
+
+    async fn search_typed(
+        &self,
+        query: &str,
+        page: u32,
+        page_size: u32,
+        search_type: &str,
+    ) -> Result<SourceSearchResult, SearchError> {
+        if search_type == "music" {
+            return self.search(query, page, page_size).await;
+        }
+        let url = format!(
+            "https://msearchretry.kugou.com/api/v3/search/special?keyword={}&page={}&pagesize={}&showtype=10&filter=0&version=7910&sver=2",
+            urlencoding::encode(query),
+            page,
+            page_size
+        );
+        let body = self.base.get_json(&url).await?;
+        if body["errcode"].as_u64() != Some(0) {
+            return Err(SearchError::InvalidResponse("酷狗歌单搜索失败".to_owned()));
+        }
+        let data = &body["data"];
+        let total = value_u32(&data["total"]);
+        let playlists = data["info"].as_array().map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(|item| {
+                    let id = value_string(item, &["specialid"]);
+                    let title = value_string(item, &["specialname"]);
+                    (!id.is_empty() && !title.is_empty()).then(|| PlaylistItem {
+                        id,
+                        title,
+                        author: value_string(item, &["nickname"]),
+                        description: value_string(item, &["intro"]),
+                        song_count: value_u32(&item["songcount"]),
+                        source: self.id().to_owned(),
+                        source_name: self.name().to_owned(),
+                        cover: CoverRef::image(
+                            value_string(item, &["imgurl"]).replace("{size}", "150"),
+                        ),
+                    })
+                })
+                .collect()
+        });
+        Ok(SourceSearchResult {
+            items: Vec::new(),
+            total,
+            playlists,
+        })
     }
 }

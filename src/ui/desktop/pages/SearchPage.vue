@@ -7,11 +7,13 @@ import SearchCover from "../components/SearchCover.vue";
 const props = defineProps({
   query: { type: String, required: true },
   source: { type: String, required: true },
+  searchType: { type: String, required: true },
 });
 const emit = defineEmits(["search"]);
 const { page, loading, error, result, totalPages, changePage, retry } = useSearchResults(
   () => props.query,
   () => props.source,
+  () => props.searchType,
 );
 function formatDuration(seconds) {
   const value = Number(seconds) || 0;
@@ -24,8 +26,14 @@ function formatDuration(seconds) {
   <main class="search-page" aria-label="搜索结果">
     <header class="search-page-header">
       <div class="search-query-line">
-        <h1>{{ query }}</h1>
-        <span v-if="!loading && !error && result?.total" class="search-count">本页 {{ result.items.length }} 首 · 共 {{ result.total }} 首</span>
+        <div class="search-title-group">
+          <h1>{{ query }}</h1>
+          <nav class="search-type-tabs" aria-label="搜索类型">
+            <button type="button" :aria-pressed="searchType === 'music'" @click="emit('search', query, source, 'music')">歌曲</button>
+            <button type="button" :aria-pressed="searchType === 'playlist'" @click="emit('search', query, source, 'playlist')">歌单</button>
+          </nav>
+        </div>
+        <span v-if="!loading && !error && result?.total" class="search-count">本页 {{ searchType === 'music' ? result.items.length : result.playlists.length }} 项 · 共 {{ result.total }} 项</span>
       </div>
       <nav class="search-platforms" aria-label="搜索平台">
         <button
@@ -33,15 +41,15 @@ function formatDuration(seconds) {
           :key="platform.id"
           type="button"
           :aria-pressed="source === platform.id"
-          @click="emit('search', query, platform.id)"
+          @click="emit('search', query, platform.id, searchType)"
         >{{ platform.label }}</button>
       </nav>
     </header>
 
     <div v-if="loading" class="search-state" role="status"><q-spinner-dots color="primary" size="32px" /><span>正在搜索音乐平台…</span></div>
     <div v-else-if="error" class="search-state search-state-error"><span role="alert">{{ error }}</span><button type="button" @click="retry">重试</button></div>
-    <div v-else-if="!result?.items.length" class="search-state" role="status">没有找到匹配的歌曲</div>
-    <section v-else class="search-results" aria-label="歌曲列表" tabindex="0">
+    <div v-else-if="!result || (searchType === 'music' ? !result.items.length : !result.playlists.length)" class="search-state" role="status">没有找到匹配的{{ searchType === 'music' ? '歌曲' : '歌单' }}</div>
+    <section v-else-if="searchType === 'music'" class="search-results" aria-label="歌曲列表" tabindex="0">
       <table class="search-result-table">
         <thead>
           <tr>
@@ -70,6 +78,14 @@ function formatDuration(seconds) {
           </tr>
         </tbody>
       </table>
+    </section>
+    <section v-else class="search-results" aria-label="歌单列表" tabindex="0">
+      <div class="search-playlist-grid">
+        <article v-for="playlist in result.playlists" :key="`${playlist.source}-${playlist.id}`" class="search-playlist-card">
+          <SearchCover :cover="playlist.cover" />
+          <div class="search-playlist-text"><strong :title="playlist.title">{{ playlist.title }}</strong><span>{{ playlist.author || '未知作者' }}</span><small>{{ playlist.song_count || 0 }} 首歌曲</small></div>
+        </article>
+      </div>
     </section>
 
     <footer v-if="totalPages > 1 && !error" class="search-pagination">

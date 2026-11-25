@@ -4,7 +4,7 @@ use super::{
 };
 use crate::search::{
     error::SearchError,
-    models::{CoverRef, MusicItem},
+    models::{CoverRef, MusicItem, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -78,6 +78,67 @@ impl MusicSourceAdapter for NeteaseAdapter {
                 })
             })
             .collect();
-        Ok(SourceSearchResult { items, total })
+        Ok(SourceSearchResult {
+            items,
+            total,
+            playlists: Vec::new(),
+        })
+    }
+
+    async fn search_typed(
+        &self,
+        query: &str,
+        page: u32,
+        page_size: u32,
+        search_type: &str,
+    ) -> Result<SourceSearchResult, SearchError> {
+        if search_type == "music" {
+            return self.search(query, page, page_size).await;
+        }
+        let offset = u64::from(page - 1) * u64::from(page_size);
+        let body = self
+            .base
+            .get_json_with_query(
+                SEARCH_URL,
+                &[
+                    ("s", query),
+                    ("type", "1000"),
+                    ("offset", &offset.to_string()),
+                    ("limit", &page_size.to_string()),
+                ],
+            )
+            .await?;
+        if body["code"].as_u64() != Some(200) {
+            return Err(SearchError::InvalidResponse(
+                "网易云音乐歌单搜索失败".to_owned(),
+            ));
+        }
+        let result = &body["result"];
+        let total = value_u32(&result["playlistCount"]);
+        let playlists = result["playlists"]
+            .as_array()
+            .map_or_else(Vec::new, |list| {
+                list.iter()
+                    .filter_map(|item| {
+                        let id = value_string(item, &["id"]);
+                        let title = value_string(item, &["name"]);
+                        (!id.is_empty() && !title.is_empty()).then(|| PlaylistItem {
+                            id,
+                            title,
+                            author: value_string(&item["creator"], &["nickname"]),
+                            description: value_string(item, &["description"]),
+                            song_count: value_u32(&item["trackCount"]),
+                            source: self.id().to_owned(),
+                            source_name: self.name().to_owned(),
+                            cover: CoverRef::image(value_string(item, &["coverImgUrl"])),
+                        })
+                    })
+                    .collect()
+            });
+        Ok(SourceSearchResult {
+            items: Vec::new(),
+            total,
+            playlists,
+        })
     }
 }

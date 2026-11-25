@@ -80,6 +80,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 主进程负责文件系统、媒体扫描、持久化和平台 API；渲染进程逻辑层负责播放队列、当前曲目、收藏等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，由前端通过 `search_music` Tauri command 调用。前端只负责搜索输入、路由、结果展示和分页。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。
+- 酷我歌单接口可能返回带单引号的对象文本，由 Rust 的 `json5` 依赖解析；其他搜索接口保持严格 JSON 解析。
 - 播放队列和当前播放状态必须有单一数据源，避免多个组件各自维护互相冲突的播放状态。
 - 所有原生能力通过 Rust 命令或封装后的服务调用；不要让组件直接散落 `invoke()` 字符串和未校验的参数。
 - 前后端命令参数与返回值应有明确类型，并保持命名一致。

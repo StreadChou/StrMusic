@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
 const MAX_IMAGE_BYTES: usize = 1024 * 1024;
+const MAX_MIGU_IMAGE_BYTES: usize = 4 * MAX_IMAGE_BYTES;
+const MAX_QQ_PLAYLIST_IMAGE_BYTES: usize = 2 * MAX_IMAGE_BYTES;
 const KUGOU_DETAILS_URL: &str = "https://m.kugou.com/app/i/getSongInfo.php";
 
 #[tauri::command]
@@ -15,7 +17,21 @@ pub async fn load_search_cover(cover: CoverRef) -> Option<String> {
             Client::builder()
                 .user_agent("StrMusic/0.1")
                 .timeout(Duration::from_secs(5))
-                .redirect(Policy::none())
+                .redirect(Policy::custom(|attempt| {
+                    let target = attempt.url();
+                    if attempt.previous().len() == 1
+                        && attempt.previous()[0].host_str() == Some("y.gtimg.cn")
+                        && target.host_str() == Some("y.gtimg.cn")
+                        && target.scheme() == "https"
+                        && target.username().is_empty()
+                        && target.password().is_none()
+                        && target.port().is_none()
+                    {
+                        attempt.follow()
+                    } else {
+                        attempt.stop()
+                    }
+                }))
                 .build()
                 .ok()
         })
@@ -66,9 +82,14 @@ fn image_url(value: &str) -> Option<Url> {
         | "img3.kuwo.cn"
         | "img4.kuwo.cn"
         | "imge.kugou.com"
+        | "c1.kgimg.com"
         | "singerimg.kugou.com"
+        | "p.qpic.cn"
+        | "qpic.y.qq.com"
+        | "music-file.y.qq.com"
         | "y.gtimg.cn"
         | "d.musicapp.migu.cn" => {}
+        "img1.kwcdn.kuwo.cn" => url.set_host(Some("img1.kuwo.cn")).ok()?,
         _ => return None,
     }
     url.set_scheme("https").ok()?;
@@ -77,7 +98,13 @@ fn image_url(value: &str) -> Option<Url> {
 }
 
 async fn load_image(client: &Client, value: &str) -> Option<String> {
-    let response = client.get(image_url(value)?).send().await.ok()?;
+    let url = image_url(value)?;
+    let limit = match url.host_str() {
+        Some("d.musicapp.migu.cn") => MAX_MIGU_IMAGE_BYTES,
+        Some("music-file.y.qq.com") => MAX_QQ_PLAYLIST_IMAGE_BYTES,
+        _ => MAX_IMAGE_BYTES,
+    };
+    let response = client.get(url).send().await.ok()?;
     let mime = match response
         .headers()
         .get(CONTENT_TYPE)?
@@ -93,7 +120,7 @@ async fn load_image(client: &Client, value: &str) -> Option<String> {
         "image/gif" => "image/gif",
         _ => return None,
     };
-    let bytes = read_limited(response, MAX_IMAGE_BYTES).await?;
+    let bytes = read_limited(response, limit).await?;
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::search::{
     error::SearchError,
-    models::{CoverRef, MusicItem},
+    models::{CoverRef, MusicItem, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -88,6 +88,68 @@ impl MusicSourceAdapter for QqAdapter {
                 })
             })
             .collect();
-        Ok(SourceSearchResult { items, total })
+        Ok(SourceSearchResult {
+            items,
+            total,
+            playlists: Vec::new(),
+        })
+    }
+
+    async fn search_typed(
+        &self,
+        query: &str,
+        page: u32,
+        page_size: u32,
+        search_type: &str,
+    ) -> Result<SourceSearchResult, SearchError> {
+        if search_type == "music" {
+            return self.search(query, page, page_size).await;
+        }
+        let body = self
+            .base
+            .get_json_with_referer(
+                "https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist",
+                &[
+                    ("query", query),
+                    ("page_no", &(page - 1).to_string()),
+                    ("num_per_page", &page_size.to_string()),
+                    ("format", "json"),
+                    ("remoteplace", "txt.yqq.playlist"),
+                    ("inCharset", "utf8"),
+                    ("outCharset", "utf-8"),
+                ],
+                "https://y.qq.com/portal/search.html",
+            )
+            .await?;
+        if body["code"].as_u64() != Some(0) {
+            return Err(SearchError::InvalidResponse(
+                "QQ 音乐歌单搜索失败".to_owned(),
+            ));
+        }
+        let data = &body["data"];
+        let total = value_u32(&data["sum"]);
+        let playlists = data["list"].as_array().map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(|item| {
+                    let id = value_string(item, &["dissid"]);
+                    let title = value_string(item, &["dissname"]);
+                    (!id.is_empty() && !title.is_empty()).then(|| PlaylistItem {
+                        id,
+                        title,
+                        author: value_string(&item["creator"], &["name"]),
+                        description: value_string(item, &["introduction"]),
+                        song_count: value_u32(&item["song_count"]),
+                        source: self.id().to_owned(),
+                        source_name: self.name().to_owned(),
+                        cover: CoverRef::image(value_string(item, &["imgurl"])),
+                    })
+                })
+                .collect()
+        });
+        Ok(SourceSearchResult {
+            items: Vec::new(),
+            total,
+            playlists,
+        })
     }
 }

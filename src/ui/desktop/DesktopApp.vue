@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { usePlayerStore } from "../../logic/playerStore";
-import { defaultSearchSource, searchPlatforms } from "../../logic/searchService";
+import { defaultSearchSource, defaultSearchType, searchPlatforms } from "../../logic/searchService";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopHeader from "./components/DesktopHeader.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
@@ -13,7 +13,7 @@ import SearchPage from "./pages/SearchPage.vue";
 const player = usePlayerStore();
 const activeNav = ref("home");
 const drawerOpen = ref(true);
-const searchRoute = ref({ query: "", source: defaultSearchSource });
+const searchRoute = ref({ query: "", source: defaultSearchSource, searchType: defaultSearchType });
 const headerQuery = ref("");
 const routeHistory = ref([window.location.hash || "#/"]);
 const routeHistoryIndex = ref(0);
@@ -28,12 +28,12 @@ function syncRoute() {
   const query = path === "/search" ? params.get("query")?.trim() : "";
   if (query) {
     const source = searchPlatforms.find((platform) => platform.id === params.get("source"))?.id ?? defaultSearchSource;
-    searchRoute.value = { query, source };
+    const searchType = params.get("type") === "playlist" ? "playlist" : defaultSearchType;
+    searchRoute.value = { query, source, searchType };
     headerQuery.value = query;
     activeNav.value = "search";
   } else {
     const navId = path.slice(1);
-    headerQuery.value = "";
     activeNav.value = player.navigationItems.some((item) => item.id === navId) ? navId : "home";
   }
 }
@@ -53,8 +53,8 @@ function goForward() {
 function selectNavigation(id) {
   navigate(id === "home" ? "#/" : `#/${id}`);
 }
-function openSearch(query, source = defaultSearchSource) {
-  const params = new URLSearchParams({ query, source });
+function openSearch(query, source = searchRoute.value.source || defaultSearchSource, searchType = searchRoute.value.searchType || defaultSearchType) {
+  const params = new URLSearchParams({ query, source, type: searchType });
   navigate(`#/search?${params.toString()}`);
 }
 onMounted(() => {
@@ -93,6 +93,7 @@ async function windowAction(action) {
           v-else-if="activeNav === 'search'"
           :query="searchRoute.query"
           :source="searchRoute.source"
+          :search-type="searchRoute.searchType"
           @search="openSearch"
         />
         <main v-else class="empty-content-center" aria-label="内容区域">

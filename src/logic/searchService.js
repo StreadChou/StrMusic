@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export const defaultSearchSource = "kw";
+export const defaultSearchType = "music";
 
 export const searchPlatforms = Object.freeze([
   { id: "kw", label: "酷我音乐" },
@@ -10,7 +11,10 @@ export const searchPlatforms = Object.freeze([
   { id: "mg", label: "咪咕音乐" },
 ]);
 
-export async function searchMusic({ query, page = 1, pageSize = 20, source = defaultSearchSource } = {}) {
+export async function searchMusic({
+  query, page = 1, source = defaultSearchSource, searchType = defaultSearchType,
+  pageSize = searchType === "playlist" && source !== "tx" ? 18 : 20,
+} = {}) {
   if (!isTauri()) {
     return {
       query,
@@ -19,6 +23,7 @@ export async function searchMusic({ query, page = 1, pageSize = 20, source = def
       total: 0,
       total_pages: 1,
       items: [],
+      playlists: [],
     };
   }
 
@@ -28,6 +33,7 @@ export async function searchMusic({ query, page = 1, pageSize = 20, source = def
       page,
       page_size: pageSize,
       source,
+      search_type: searchType,
     },
   });
 }

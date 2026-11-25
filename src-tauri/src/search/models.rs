@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_PAGE_SIZE: u32 = 20;
 pub const MAX_PAGE_SIZE: u32 = 50;
 pub const DEFAULT_SOURCE: &str = "kw";
+pub const DEFAULT_SEARCH_TYPE: &str = "music";
 
 #[derive(Debug, Deserialize)]
 pub struct SearchRequest {
@@ -10,6 +11,7 @@ pub struct SearchRequest {
     pub page: Option<u32>,
     pub page_size: Option<u32>,
     pub source: Option<String>,
+    pub search_type: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -20,6 +22,7 @@ pub struct SearchResponse {
     pub total: u32,
     pub total_pages: u32,
     pub items: Vec<MusicItem>,
+    pub playlists: Vec<PlaylistItem>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -29,6 +32,18 @@ pub struct MusicItem {
     pub artist: String,
     pub album: String,
     pub duration_seconds: u32,
+    pub source: String,
+    pub source_name: String,
+    pub cover: Option<CoverRef>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct PlaylistItem {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub description: String,
+    pub song_count: u32,
     pub source: String,
     pub source_name: String,
     pub cover: Option<CoverRef>,

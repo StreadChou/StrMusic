@@ -26,13 +26,16 @@ impl SearchService {
         page: u32,
         page_size: u32,
         source_id: &str,
+        search_type: &str,
     ) -> Result<SearchResponse, SearchError> {
         let source = self
             .sources
             .iter()
             .find(|source| source_id == source.id())
             .ok_or_else(|| SearchError::InvalidResponse("未找到指定的音乐来源".to_string()))?;
-        let result = source.search(query, page, page_size).await?;
+        let result = source
+            .search_typed(query, page, page_size, search_type)
+            .await?;
         Ok(SearchResponse {
             query: query.to_string(),
             page,
@@ -40,6 +43,7 @@ impl SearchService {
             total: result.total,
             total_pages: result.total.div_ceil(page_size).max(1),
             items: result.items,
+            playlists: result.playlists,
         })
     }
 }

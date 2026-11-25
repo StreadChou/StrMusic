@@ -4,7 +4,7 @@ use super::{
 };
 use crate::search::{
     error::SearchError,
-    models::{CoverRef, MusicItem},
+    models::{CoverRef, MusicItem, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 const SEARCH_URL: &str = "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do";
+const PLAYLIST_API_PAGE_SIZE: u64 = 20;
 
 pub struct MiguAdapter {
     base: SourceAdapterBase,
@@ -63,6 +64,7 @@ impl MusicSourceAdapter for MiguAdapter {
             return Ok(SourceSearchResult {
                 items: Vec::new(),
                 total: 0,
+                playlists: Vec::new(),
             });
         }
         let (total, groups) = search_rows(&body["songResultData"], "totalCount", "resultList")?;
@@ -103,6 +105,96 @@ impl MusicSourceAdapter for MiguAdapter {
                 })
             })
             .collect();
-        Ok(SourceSearchResult { items, total })
+        Ok(SourceSearchResult {
+            items,
+            total,
+            playlists: Vec::new(),
+        })
+    }
+
+    async fn search_typed(
+        &self,
+        query: &str,
+        page: u32,
+        page_size: u32,
+        search_type: &str,
+    ) -> Result<SourceSearchResult, SearchError> {
+        if search_type == "music" {
+            return self.search(query, page, page_size).await;
+        }
+        let start = u64::from(page - 1) * u64::from(page_size);
+        let end = start + u64::from(page_size);
+        let mut playlists = Vec::new();
+        let mut total = 0;
+        for index in start / PLAYLIST_API_PAGE_SIZE..end.div_ceil(PLAYLIST_API_PAGE_SIZE) {
+            let (count, rows) = self.playlist_page(query, index + 1).await?;
+            total = count;
+            let base = index * PLAYLIST_API_PAGE_SIZE;
+            playlists.extend(
+                rows.into_iter()
+                    .skip(start.saturating_sub(base) as usize)
+                    .take((end.min(u64::from(total)).saturating_sub(start.max(base))) as usize),
+            );
+            if base + PLAYLIST_API_PAGE_SIZE >= u64::from(total) {
+                break;
+            }
+        }
+        Ok(SourceSearchResult {
+            items: Vec::new(),
+            total,
+            playlists,
+        })
+    }
+}
+
+impl MiguAdapter {
+    async fn playlist_page(
+        &self,
+        query: &str,
+        page: u64,
+    ) -> Result<(u32, Vec<PlaylistItem>), SearchError> {
+        let body = self
+            .base
+            .get_json_with_query(
+                SEARCH_URL,
+                &[
+                    ("isCorrect", "1"),
+                    ("isCopyright", "1"),
+                    ("searchSwitch", r#"{"songlist":1}"#),
+                    ("pageSize", &PLAYLIST_API_PAGE_SIZE.to_string()),
+                    ("text", query),
+                    ("pageNo", &page.to_string()),
+                    ("sort", "0"),
+                ],
+            )
+            .await?;
+        if body["code"].as_str() != Some("000000") {
+            return Err(SearchError::InvalidResponse(
+                "咪咕音乐歌单搜索失败".to_owned(),
+            ));
+        }
+        let data = &body["songListResultData"];
+        if data.is_null() {
+            return Ok((0, Vec::new()));
+        }
+        let (total, rows) = search_rows(data, "totalCount", "result")?;
+        let playlists = rows
+            .iter()
+            .filter_map(|item| {
+                let id = value_string(item, &["id"]);
+                let title = value_string(item, &["name"]);
+                (!id.is_empty() && !title.is_empty()).then(|| PlaylistItem {
+                    id,
+                    title,
+                    author: value_string(item, &["userName"]),
+                    description: String::new(),
+                    song_count: value_u32(&item["musicNum"]),
+                    source: self.id().to_owned(),
+                    source_name: self.name().to_owned(),
+                    cover: CoverRef::image(value_string(item, &["musicListPicUrl"])),
+                })
+            })
+            .collect();
+        Ok((total, playlists))
     }
 }

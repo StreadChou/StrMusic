@@ -60,7 +60,11 @@ button, input { font: inherit; }
 .search-back-button { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .05); color: var(--muted); cursor: pointer; }
 .search-back-button:hover { background: rgba(255, 255, 255, .1); color: var(--text); }
 .search-query-line { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 12px; }
+.search-title-group { display: flex; min-width: 0; align-items: baseline; gap: 18px; }
 .search-query-line h1 { min-width: 0; margin: 0; overflow: hidden; font-size: clamp(20px, 3vw, 28px); font-weight: 650; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.search-type-tabs { display: flex; flex-shrink: 0; gap: 12px; }
+.search-type-tabs button { padding: 0 0 3px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.search-type-tabs button[aria-pressed="true"], .search-type-tabs button:hover { border-bottom-color: var(--red); color: var(--text); }
 .search-count { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 .search-platforms { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--line); }
 .search-platforms button { padding: 0 2px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap; cursor: pointer; }
@@ -78,6 +82,14 @@ button, input { font: inherit; }
 .search-song strong { color: var(--text); font-weight: 550; }
 .search-song-album { color: var(--muted); font-size: 12px; }
 .search-result-table .search-like-column { width: 54px; text-align: center; }
+.search-playlist-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.search-playlist-card { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .025); }
+.search-playlist-card:hover { background: rgba(255, 255, 255, .06); }
+.search-playlist-card .song-cover { width: 56px; height: 56px; flex-basis: 56px; }
+.search-playlist-text { display: grid; min-width: 0; gap: 4px; }
+.search-playlist-text strong, .search-playlist-text span, .search-playlist-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-playlist-text strong { font-size: 13px; }
+.search-playlist-text span, .search-playlist-text small { color: var(--muted); font-size: 11px; }
 .search-like-column .desktop-icon { width: 17px; height: 17px; margin: 0 auto; color: var(--muted); stroke-width: 1.6; }
 .search-duration-column { width: 64px; font-variant-numeric: tabular-nums; }
 .search-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); font-size: 13px; }
