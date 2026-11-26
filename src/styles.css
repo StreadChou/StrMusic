@@ -36,7 +36,8 @@ button, input { font: inherit; }
 .desktop-shell .q-drawer { background: transparent; }
 .desktop-sidebar-drawer { border-right: 1px solid rgba(0, 0, 0, 0.2); background: rgba(16,17,22,.33) !important; }
 .desktop-sidebar { display: flex; height: 100%; flex-direction: column; padding: 0 12px 20px; }
-.sidebar-windowbar { display: flex; flex: 0 0 var(--desktop-titlebar-height); align-items: center; gap: 13px; margin: 0 -12px; padding: 0 17px; }
+.sidebar-windowbar { display: flex; flex: 0 0 var(--desktop-titlebar-height); align-items: center; gap: 9px; margin: 0 -12px; padding: 0 17px; }
+.sidebar-brand-logo { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 7px; object-fit: cover; box-shadow: 0 3px 12px rgba(0, 0, 0, .22); }
 .sidebar-window-title { color: #8f8f99; font-size: 11px; font-weight: 600; }
 .window-controls { display: flex; gap: 8px; align-items: center; }
 .window-control { width: 11px; height: 11px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }

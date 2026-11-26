@@ -1,6 +1,8 @@
 <script setup>
 import DesktopIcon from "./DesktopIcon.vue";
 
+const appLogo = `${import.meta.env.BASE_URL}logo.png`;
+
 defineProps({
   activeId: { type: String, required: true },
   items: { type: Array, required: true },
@@ -18,6 +20,7 @@ const emit = defineEmits(["select", "window-action"]);
         <button class="window-control minimize" type="button" aria-label="最小化窗口" title="最小化窗口" @click="emit('window-action', 'minimize')"></button>
         <button class="window-control maximize" type="button" :aria-label="maximized ? '还原窗口' : '最大化窗口'" :title="maximized ? '还原窗口' : '最大化窗口'" @click="emit('window-action', 'maximize')"></button>
       </div>
+      <img class="sidebar-brand-logo" :src="appLogo" alt="" data-tauri-drag-region />
       <span class="sidebar-window-title" data-tauri-drag-region>StrMusic</span>
     </div>
     <q-list class="sidebar-nav">
