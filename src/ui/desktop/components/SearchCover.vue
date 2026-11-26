@@ -3,7 +3,10 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { loadSearchCover } from "../../../logic/searchService";
 import DesktopIcon from "./DesktopIcon.vue";
 
-const props = defineProps({ cover: { type: Object, default: null } });
+const props = defineProps({
+  cover: { type: Object, default: null },
+  fill: { type: Boolean, default: false },
+});
 const frame = ref(null);
 const image = ref(null);
 let observer;
@@ -35,7 +38,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="frame" class="song-cover" aria-hidden="true">
+  <span ref="frame" :class="['song-cover', { 'song-cover--fill': fill }]" aria-hidden="true">
     <img v-if="image" :src="image" alt="" decoding="async" @error="image = null" />
     <DesktopIcon v-else name="music" />
   </span>
@@ -44,4 +47,5 @@ onBeforeUnmount(() => {
 <style scoped>
 .song-cover { display: grid; width: 48px; height: 48px; flex: 0 0 48px; place-items: center; overflow: hidden; border-radius: 8px; background: #282833; color: var(--muted); }
 .song-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.song-cover--fill { width: 100%; height: 100%; min-width: 0; min-height: 0; flex: 1 1 auto; border-radius: 0; }
 </style>

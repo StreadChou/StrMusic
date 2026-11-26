@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Core capabilities and song search with cover previews for the StrMusic main window",
   "windows": ["main"],
-  "permissions": ["core:default", "allow-search-music", "allow-load-search-cover", "allow-load-playlist-tracks"]
+  "permissions": ["core:default", "allow-search-music", "allow-discover-playlists", "allow-load-search-cover", "allow-load-playlist-tracks"]
 }

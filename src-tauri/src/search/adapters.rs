@@ -1,4 +1,5 @@
 mod base;
+pub(crate) mod catalog;
 mod kugou;
 mod kuwo;
 mod migu;

@@ -3,12 +3,14 @@ import { onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { useDesktopWindow } from "./useDesktopWindow";
 import { usePlayerStore } from "../../logic/playerStore";
 import { defaultSearchSource, defaultSearchType, loadSearchCover, searchPlatforms } from "../../logic/searchService";
+import { discoverPlaylists } from "../../logic/playlistService";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopHeader from "./components/DesktopHeader.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
 import HomePage from "./pages/HomePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
 import PlaylistPage from "./pages/PlaylistPage.vue";
+import PlaylistHubPage from "./pages/PlaylistHubPage.vue";
 
 const player = usePlayerStore();
 const { native, maximized, fullscreen, windowAction } = useDesktopWindow();
@@ -108,6 +110,9 @@ function openSearch(query, source = searchRoute.value.source || defaultSearchSou
   }
 }
 onMounted(() => {
+  void discoverPlaylists({ source: "kw", sort: "hot", page: 1 }).catch((error) => {
+    console.warn("歌单目录预加载失败", error);
+  });
   syncRoute();
   window.addEventListener("popstate", syncRoute);
 });
@@ -137,6 +142,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
           @search="openSearch"
         />
         <HomePage v-if="activeNav === 'home'" />
+        <PlaylistHubPage v-show="activeNav === 'playlists'" @open-playlist="openPlaylist" />
         <SearchPage
           v-if="(activeNav === 'search' || playlist) && searchRoute.query"
           v-show="activeNav === 'search'"
@@ -148,7 +154,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
         />
         <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" />
         <main v-else-if="activeNav === 'search' && !searchRoute.query" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
-        <main v-else-if="activeNav !== 'search' && activeNav !== 'home'" class="empty-content-center" aria-label="内容区域">
+        <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'playlists'" class="empty-content-center" aria-label="内容区域">
           {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
         </main>
       </q-page>

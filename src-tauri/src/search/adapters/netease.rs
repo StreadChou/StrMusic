@@ -131,6 +131,7 @@ impl MusicSourceAdapter for NeteaseAdapter {
                             source: self.id().to_owned(),
                             source_name: self.name().to_owned(),
                             cover: CoverRef::image(value_string(item, &["coverImgUrl"])),
+                            play_count: Some(value_string(item, &["playCount"])),
                         })
                     })
                     .collect()

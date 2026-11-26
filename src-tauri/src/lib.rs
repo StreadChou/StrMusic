@@ -6,6 +6,7 @@ mod search;
 pub fn run() {
     let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
         search::command::search_music,
+        search::command::discover_playlists,
         search::playlist::load_playlist_tracks,
         search::cover::load_search_cover
     ]);

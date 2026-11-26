@@ -126,6 +126,7 @@ impl MusicSourceAdapter for KugouAdapter {
                         cover: CoverRef::image(
                             value_string(item, &["imgurl"]).replace("{size}", "150"),
                         ),
+                        play_count: Some(value_string(item, &["playcount", "total_play_count"])),
                     })
                 })
                 .collect()

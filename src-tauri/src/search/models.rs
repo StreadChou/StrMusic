@@ -47,6 +47,39 @@ pub struct PlaylistItem {
     pub source: String,
     pub source_name: String,
     pub cover: Option<CoverRef>,
+    pub play_count: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct PlaylistTag {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct PlaylistTagGroup {
+    pub name: String,
+    pub tags: Vec<PlaylistTag>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct PlaylistSort {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct PlaylistCatalog {
+    pub source: String,
+    pub source_name: String,
+    pub sorts: Vec<PlaylistSort>,
+    pub tag_groups: Vec<PlaylistTagGroup>,
+    pub hot_tags: Vec<PlaylistTag>,
+    pub items: Vec<PlaylistItem>,
+    pub page: u32,
+    pub page_size: u32,
+    pub total: u32,
+    pub total_pages: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

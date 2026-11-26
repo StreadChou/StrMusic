@@ -2,7 +2,7 @@
 
 StrMusic 是一个本地优先的音乐播放器，目标是使用同一套界面运行在桌面端（macOS、Windows、Linux）与移动端（Android、iOS）。
 
-项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索和搜索结果分页。本地音乐扫描、播放引擎、播放队列与数据持久化将在后续实现。
+项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索、歌单广场和搜索结果分页。本地音乐扫描、播放引擎、播放队列与数据持久化将在后续实现。
 
 ## 技术栈
 
@@ -74,7 +74,10 @@ pnpm tauri ios init
 
 ```text
 src/                      Vue 界面、Quasar 加载入口与全局样式
+src/logic/                搜索、歌单目录和播放器等渲染进程逻辑
+src/ui/desktop/pages/     桌面主页、搜索页、歌单广场与歌单详情页
 src-tauri/                Tauri/Rust 应用与平台工程
+src-tauri/src/search/     搜索适配器、歌单目录和媒体数据命令
 src-tauri/capabilities/   Tauri v2 权限能力
 public/                   静态资源与 favicon
 ```
@@ -89,10 +92,11 @@ public/                   静态资源与 favicon
 - 桌面窗口默认使用本地 `public/background.webp` 铺满背景，叠加强模糊和渐变遮罩。在歌单搜索结果中点击卡片进入 `#/playlist/平台/编号` 后，同一层背景会切换为歌单封面；无可用封面或离开详情时恢复默认图。详情页直接列出公开曲目，播放全部、收藏仅展示入口，尚不执行操作。
 - 歌曲列表展示标题（封面、歌名和专辑摘要）、歌手、专辑、喜欢占位和时长，并支持独立滚动和分页
 - 底部播放控制栏
+- `#/playlists` 歌单广场：可切换酷我、酷狗、网易云、QQ 音乐和咪咕，按平台提供的排序、热门标签和分类筛选歌单；点击卡片进入已有的歌单详情页
 
 ## 搜索架构
 
-搜索请求和音乐平台交互全部在 Tauri Rust 侧完成，前端只通过 `search_music` 命令调用统一服务。
+搜索请求和音乐平台交互全部在 Tauri Rust 侧完成，前端只通过 `search_music` 和 `discover_playlists` 命令调用统一服务。
 
 ```text
 src/ui/desktop/pages/SearchPage.vue
@@ -104,6 +108,8 @@ src/ui/desktop/pages/SearchPage.vue
      -> KuwoAdapter / KugouAdapter / QqAdapter / NeteaseAdapter / MiguAdapter
      -> 统一 SearchResponse
 ```
+
+歌单广场复用同一组平台适配器旁的目录模块：Rust 负责加载平台分类、热门标签、排序和歌单卡片数据，前端仅维护筛选状态、分页和展示。分类元数据在进入歌单页时与首屏列表一起加载，并按请求参数缓存；歌单详情仍通过 `load_playlist_tracks` 延迟加载。
 
 Rust 侧在 `src-tauri/src/search/` 下组织命令、模型、错误和服务。`adapters/` 按平台保存独立适配器及共享 HTTP 实现；新增平台应实现 `MusicSourceAdapter`、在 `adapters.rs` 注册并加入前端的平台选项。搜索接口未返回时长时，列表显示「—」。
 

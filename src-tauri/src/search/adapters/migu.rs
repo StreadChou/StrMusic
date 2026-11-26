@@ -192,6 +192,7 @@ impl MiguAdapter {
                     source: self.id().to_owned(),
                     source_name: self.name().to_owned(),
                     cover: CoverRef::image(value_string(item, &["musicListPicUrl"])),
+                    play_count: Some(value_string(item, &["playNum"])),
                 })
             })
             .collect();

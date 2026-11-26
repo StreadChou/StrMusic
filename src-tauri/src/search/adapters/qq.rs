@@ -142,6 +142,7 @@ impl MusicSourceAdapter for QqAdapter {
                         source: self.id().to_owned(),
                         source_name: self.name().to_owned(),
                         cover: CoverRef::image(value_string(item, &["imgurl"])),
+                        play_count: Some(value_string(item, &["listennum"])),
                     })
                 })
                 .collect()

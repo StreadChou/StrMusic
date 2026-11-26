@@ -129,6 +129,7 @@ impl MusicSourceAdapter for KuwoAdapter {
                     source: self.id().to_owned(),
                     source_name: self.name().to_owned(),
                     cover: CoverRef::image(value_string(item, &["pic", "hts_pic"])),
+                    play_count: Some(value_string(item, &["listencnt", "play_count"])),
                 })
             })
             .collect();
