@@ -1,6 +1,10 @@
 use super::{
     gateway::MusicSourceGateway,
-    models::{PlaylistCatalog, PlaylistCatalogRequest, SearchRequest, SearchResponse},
+    models::{
+        PlaylistCatalog, PlaylistCatalogRequest, RankingBoardsRequest, RankingCatalog,
+        RankingTrackList, RankingTrackListRequest, RankingTrackPage, RankingTracksRequest,
+        SearchRequest, SearchResponse,
+    },
     playlist::TrackPage,
 };
 
@@ -32,4 +36,23 @@ pub async fn load_playlist_tracks(
 #[tauri::command]
 pub async fn load_search_cover(cover: super::models::CoverRef) -> Option<String> {
     MusicSourceGateway::load_search_cover(cover).await
+}
+
+#[tauri::command]
+pub async fn list_ranking_boards(request: RankingBoardsRequest) -> Result<RankingCatalog, String> {
+    MusicSourceGateway::list_ranking_boards(request).await
+}
+
+#[tauri::command]
+pub async fn load_ranking_tracks(
+    request: RankingTracksRequest,
+) -> Result<RankingTrackPage, String> {
+    MusicSourceGateway::load_ranking_tracks(request).await
+}
+
+#[tauri::command]
+pub async fn load_all_ranking_tracks(
+    request: RankingTrackListRequest,
+) -> Result<RankingTrackList, String> {
+    MusicSourceGateway::load_all_ranking_tracks(request).await
 }

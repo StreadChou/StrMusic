@@ -8,4 +8,5 @@ mod gateway;
 mod models;
 mod platforms;
 pub(crate) mod playlist;
+pub(crate) mod ranking;
 mod service;

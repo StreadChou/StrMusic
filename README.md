@@ -2,7 +2,7 @@
 
 StrMusic 是一个本地优先的音乐播放器，目标是使用同一套界面运行在桌面端（macOS、Windows、Linux）与移动端（Android、iOS）。
 
-项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索、歌单广场、搜索结果分页和自定义音乐源配置管理。本地音乐扫描、播放引擎、播放队列与音乐源运行消费将在后续实现。
+项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索、歌单广场、动态排行榜、搜索结果分页和自定义音乐源配置管理。本地音乐扫描、播放引擎、播放队列与音乐源运行消费将在后续实现。
 
 ## 技术栈
 
@@ -74,10 +74,10 @@ pnpm tauri ios init
 
 ```text
 src/                      Vue 界面、Quasar 加载入口与全局样式
-src/logic/                搜索、歌单目录和播放器等渲染进程逻辑
-src/ui/desktop/pages/     桌面主页、搜索页、歌单广场与歌单详情页
+src/logic/                搜索、歌单目录、排行榜和播放器等渲染进程逻辑
+src/ui/desktop/pages/     桌面主页、搜索页、歌单广场、排行榜与歌单详情页
 src-tauri/                Tauri/Rust 应用与平台工程
-src-tauri/src/MusicSourceAdapter/  音乐源中转层、搜索适配器、歌单目录和媒体数据命令
+src-tauri/src/MusicSourceAdapter/  音乐源中转层、搜索适配器、歌单目录、排行榜和媒体数据命令
 src-tauri/capabilities/   Tauri v2 权限能力
 public/                   静态资源与 favicon
 ```
@@ -93,6 +93,7 @@ public/                   静态资源与 favicon
 - 歌曲列表展示标题（封面、歌名和专辑摘要）、歌手、专辑、喜欢占位和时长，并支持独立滚动和分页
 - 底部播放控制栏
 - `#/playlists` 歌单广场：可切换酷我、酷狗、网易云、QQ 音乐和咪咕，按平台提供的排序、热门标签和分类筛选歌单；点击卡片进入已有的歌单详情页
+- 侧栏「排行榜」页：切换平台后从对应平台动态加载榜单目录，再读取榜单曲目；曲目列表按平台返回的总量预先撑满滚动高度，并使用固定行高虚拟滚动，首次滚动后在后台一次性加载全部曲目
 - 侧栏「排行榜」下方的「音乐源」页：导入、查看、编辑、启用/停用、排序和删除 LX Music 格式的自定义源配置；支持从 URL 和本地 `.js` 文件导入
 
 ## 音乐源配置
@@ -114,7 +115,7 @@ URL 导入由 Rust 后端下载，仅接受不含账号信息的 HTTP/HTTPS 地�
 
 ## 搜索架构
 
-搜索请求和音乐平台交互全部在 Tauri Rust 侧完成，前端只通过 `search_music` 和 `discover_playlists` 命令调用统一服务。
+搜索和歌单请求的全部音乐平台交互都在 Tauri Rust 侧完成，前端只通过 `search_music` 和 `discover_playlists` 命令调用统一服务；排行榜使用独立的榜单命令，见下一节。
 
 ```text
 src/ui/desktop/pages/SearchPage.vue
@@ -135,6 +136,22 @@ Rust 侧在 `src-tauri/src/MusicSourceAdapter/` 下组织对外命令、中转�
 封面进入列表可视区域时，前端通过 `load_search_cover` 按需请求。Rust 只从已知 HTTPS 图片域名加载封面；封面缺失或加载失败时显示占位图，不影响搜索和分页。
 
 前端暂时只负责搜索输入、路由状态、结果展示和分页，不包含下载、播放或队列操作。
+
+## 排行榜架构
+
+排行榜不保存到本地数据库。桌面端每次进入「排行榜」或切换平台时，都会通过 `list_ranking_boards` 请求该平台当前的榜单目录；选择榜单后先通过 `load_ranking_tracks` 读取首屏曲目，再用平台返回的总曲目数撑满虚拟滚动区域。用户首次滚动曲目列表时，前端调用 `load_all_ranking_tracks`，由 Rust 侧聚合并一次性返回全部曲目。榜单选择、加载状态和曲目只保留在渲染进程内存中。
+
+```text
+src/ui/desktop/pages/RankingsPage.vue
+  -> src/logic/useRankings.js
+  -> src/logic/rankingService.js
+  -> Tauri invoke("list_ranking_boards" / "load_ranking_tracks" / "load_all_ranking_tracks")
+  -> src-tauri/src/MusicSourceAdapter/command.rs
+  -> src-tauri/src/MusicSourceAdapter/gateway.rs
+  -> src-tauri/src/MusicSourceAdapter/ranking.rs
+```
+
+Rust 中转层统一校验平台标识、数字榜单 ID、页码、页大小和总量上限，并分别解析酷我、酷狗、QQ 音乐、网易云音乐和咪咕的榜单目录与曲目响应。全量曲目由 Rust 按平台分页聚合后返回，前端不再提供「加载更多」操作。榜单目录不依赖前端硬编码；只有平台目录接口返回的榜单 ID 才能用于曲目请求。榜单封面同样通过 `load_search_cover` 的域名白名单、类型和大小校验加载。
 
 ## 本地用户数据存储
 

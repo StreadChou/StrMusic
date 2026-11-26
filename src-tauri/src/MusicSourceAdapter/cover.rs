@@ -80,6 +80,10 @@ fn image_url(value: &str) -> Option<Url> {
         | "img2.kuwo.cn"
         | "img3.kuwo.cn"
         | "img4.kuwo.cn"
+        | "kwimg1.kuwo.cn"
+        | "kwimg2.kuwo.cn"
+        | "kwimg3.kuwo.cn"
+        | "kwimg4.kuwo.cn"
         | "imge.kugou.com"
         | "c1.kgimg.com"
         | "singerimg.kugou.com"
@@ -89,6 +93,9 @@ fn image_url(value: &str) -> Option<Url> {
         | "y.gtimg.cn"
         | "d.musicapp.migu.cn" => {}
         "img1.kwcdn.kuwo.cn" => url.set_host(Some("img1.kuwo.cn")).ok()?,
+        "img2.kwcdn.kuwo.cn" => url.set_host(Some("img2.kuwo.cn")).ok()?,
+        "img3.kwcdn.kuwo.cn" => url.set_host(Some("img3.kuwo.cn")).ok()?,
+        "img4.kwcdn.kuwo.cn" => url.set_host(Some("img4.kuwo.cn")).ok()?,
         _ => return None,
     }
     url.set_scheme("https").ok()?;

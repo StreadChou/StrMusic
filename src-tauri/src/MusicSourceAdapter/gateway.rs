@@ -3,9 +3,12 @@ use super::{
     error::SearchError,
     models::{
         DEFAULT_PAGE_SIZE, DEFAULT_SEARCH_TYPE, DEFAULT_SOURCE, MAX_PAGE_SIZE, PlaylistCatalog,
-        PlaylistCatalogRequest, SearchRequest, SearchResponse, SourceId,
+        PlaylistCatalogRequest, RankingBoardsRequest, RankingCatalog, RankingTrackList,
+        RankingTrackListRequest, RankingTrackPage, RankingTracksRequest, SearchRequest,
+        SearchResponse, SourceId,
     },
     playlist::{self, TrackPage},
+    ranking,
     service::SearchService,
 };
 use reqwest::Client;
@@ -70,6 +73,31 @@ impl MusicSourceGateway {
 
     pub async fn load_search_cover(cover: super::models::CoverRef) -> Option<String> {
         super::cover::load_search_cover(cover).await
+    }
+
+    pub async fn list_ranking_boards(
+        request: RankingBoardsRequest,
+    ) -> Result<RankingCatalog, String> {
+        let source = Self::source(request.source.as_deref()).map_err(|error| error.to_string())?;
+        ranking::load_boards(source).await
+    }
+
+    pub async fn load_ranking_tracks(
+        request: RankingTracksRequest,
+    ) -> Result<RankingTrackPage, String> {
+        let source = Self::source(request.source.as_deref()).map_err(|error| error.to_string())?;
+        let page = request.page.unwrap_or(1);
+        let page_size = request
+            .page_size
+            .unwrap_or(super::models::DEFAULT_RANKING_PAGE_SIZE);
+        ranking::load_tracks(source, &request.board_id, page, page_size).await
+    }
+
+    pub async fn load_all_ranking_tracks(
+        request: RankingTrackListRequest,
+    ) -> Result<RankingTrackList, String> {
+        let source = Self::source(request.source.as_deref()).map_err(|error| error.to_string())?;
+        ranking::load_all_tracks(source, &request.board_id).await
     }
 
     fn source(value: Option<&str>) -> Result<SourceId, SearchError> {
