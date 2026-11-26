@@ -2,6 +2,7 @@
 mod MusicSourceAdapter;
 #[cfg(desktop)]
 mod desktop;
+mod playback;
 mod storage;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -26,10 +27,26 @@ pub fn run() {
         storage::command::update_music_source,
         storage::command::set_music_source_enabled,
         storage::command::delete_music_source,
-        storage::command::reorder_music_sources
+        storage::command::reorder_music_sources,
+        playback::commands::resolve_music_url,
+        playback::commands::source_runtime_bootstrap,
+        playback::commands::source_runtime_start,
+        playback::commands::source_runtime_inited,
+        playback::commands::source_runtime_failed,
+        playback::commands::source_runtime_response,
+        playback::commands::source_runtime_http
     ]);
+    #[cfg(desktop)]
+    let builder = builder.register_asynchronous_uri_scheme_protocol(
+        playback::media_protocol_name(),
+        playback::media_protocol_handler,
+    );
     #[cfg(mobile)]
-    let builder = builder.setup(|app| storage::initialize(app.handle()).map_err(Into::into));
+    let builder = builder.setup(|app| {
+        storage::initialize(app.handle())?;
+        playback::initialize(app.handle());
+        Ok(())
+    });
     let context = tauri::generate_context!();
     #[cfg(desktop)]
     let result = desktop::run(builder, context);

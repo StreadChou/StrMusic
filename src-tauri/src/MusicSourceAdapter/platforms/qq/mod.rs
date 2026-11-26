@@ -4,7 +4,7 @@ use crate::MusicSourceAdapter::{
 };
 use crate::MusicSourceAdapter::{
     error::SearchError,
-    models::{CoverRef, MusicItem, PlaylistItem},
+    models::{CoverRef, MusicItem, PlaybackMeta, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -66,7 +66,7 @@ impl MusicSourceAdapter for QqAdapter {
                 }
                 let album_mid = value_string(&row["album"], &["mid"]);
                 let singer_mid = value_string(&row["singer"][0], &["mid"]);
-                let cover = [(album_mid, "T002"), (singer_mid, "T001")]
+                let cover = [(album_mid.clone(), "T002"), (singer_mid, "T001")]
                     .into_iter()
                     .find(|(mid, _)| {
                         !mid.is_empty() && mid.bytes().all(|byte| byte.is_ascii_alphanumeric())
@@ -85,6 +85,13 @@ impl MusicSourceAdapter for QqAdapter {
                     source: self.id().to_owned(),
                     source_name: self.name().to_owned(),
                     cover,
+                    playback: PlaybackMeta {
+                        song_id: Some(value_string(row, &["id"])),
+                        str_media_mid: Some(value_string(&row["file"], &["media_mid"])),
+                        album_mid: (!album_mid.is_empty()).then_some(album_mid),
+                        ..PlaybackMeta::default()
+                    }
+                    .into_option(),
                 })
             })
             .collect();

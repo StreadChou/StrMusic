@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "source-runtime",
+  "description": "Isolated LX Music source runtime commands for the hidden music-source-runtime window",
+  "windows": [
+    "music-source-runtime"
+  ],
+  "permissions": [
+    "allow-source-runtime-bootstrap",
+    "allow-source-runtime-start",
+    "allow-source-runtime-inited",
+    "allow-source-runtime-failed",
+    "allow-source-runtime-response",
+    "allow-source-runtime-http"
+  ]
+}

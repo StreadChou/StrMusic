@@ -105,6 +105,8 @@ pub struct MusicItem {
     pub source: String,
     pub source_name: String,
     pub cover: Option<CoverRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback: Option<PlaybackMeta>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -179,6 +181,8 @@ pub struct RankingTrack {
     pub album: String,
     pub duration_seconds: u32,
     pub cover: Option<CoverRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback: Option<PlaybackMeta>,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,5 +215,33 @@ pub enum CoverRef {
 impl CoverRef {
     pub fn image(url: String) -> Option<Self> {
         (!url.is_empty()).then_some(Self::Image { url })
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
+pub struct PlaybackMeta {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_audio_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub song_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copyright_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub str_media_mid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_mid: Option<String>,
+}
+
+impl PlaybackMeta {
+    pub fn into_option(self) -> Option<Self> {
+        (self.hash.is_some()
+            || self.album_audio_id.is_some()
+            || self.song_id.is_some()
+            || self.copyright_id.is_some()
+            || self.str_media_mid.is_some()
+            || self.album_mid.is_some())
+        .then_some(self)
     }
 }

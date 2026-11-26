@@ -78,6 +78,52 @@ impl Database {
         list_music_sources_with_connection(&connection)
     }
 
+    pub(crate) fn list_enabled_music_source_refs(
+        &self,
+    ) -> Result<Vec<MusicSourceRuntimeRef>, StorageError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT id, name, updated_at FROM music_sources WHERE enabled = 1 ORDER BY sort_order ASC, id ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(MusicSourceRuntimeRef {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                updated_at: row.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    pub(crate) fn music_source_runtime_config(
+        &self,
+        id: i64,
+    ) -> Result<MusicSourceRuntimeConfig, StorageError> {
+        let connection = self.connection()?;
+        connection
+            .query_row(
+                "SELECT id, name, description, author, version, homepage, updated_at, script FROM music_sources WHERE id = ?1 AND enabled = 1",
+                [id],
+                |row| {
+                    Ok(MusicSourceRuntimeConfig {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        description: row.get(2)?,
+                        author: row.get(3)?,
+                        version: row.get(4)?,
+                        homepage: row.get(5)?,
+                        updated_at: row.get(6)?,
+                        script: row.get(7)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| {
+                StorageError::InvalidInput("音乐源不存在或已停用，请刷新后重试".to_owned())
+            })
+    }
+
     pub(super) fn insert_music_source(
         &self,
         source: PreparedMusicSource,

@@ -269,7 +269,7 @@ fn clean_optional_text(value: &str, max_chars: usize) -> String {
         .collect()
 }
 
-fn validate_remote_url(value: &str) -> Result<Url, StorageError> {
+pub(crate) fn validate_remote_url(value: &str) -> Result<Url, StorageError> {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > MAX_URL_CHARS {
         return Err(StorageError::InvalidInput(

@@ -4,7 +4,7 @@ use crate::MusicSourceAdapter::{
 };
 use crate::MusicSourceAdapter::{
     error::SearchError,
-    models::{CoverRef, MusicItem, PlaylistItem},
+    models::{CoverRef, MusicItem, PlaybackMeta, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -102,6 +102,12 @@ impl MusicSourceAdapter for MiguAdapter {
                     source: self.id().to_owned(),
                     source_name: self.name().to_owned(),
                     cover,
+                    playback: PlaybackMeta {
+                        song_id: Some(value_string(row, &["songId"])),
+                        copyright_id: Some(value_string(row, &["copyrightId"])),
+                        ..PlaybackMeta::default()
+                    }
+                    .into_option(),
                 })
             })
             .collect();
