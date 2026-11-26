@@ -1,7 +1,7 @@
 use super::{
     adapters::{MusicSourceAdapter, create_adapters},
     error::SearchError,
-    models::SearchResponse,
+    models::{SearchResponse, SourceId},
 };
 use reqwest::Client;
 use std::{sync::Arc, time::Duration};
@@ -25,13 +25,13 @@ impl SearchService {
         query: &str,
         page: u32,
         page_size: u32,
-        source_id: &str,
+        source_id: SourceId,
         search_type: &str,
     ) -> Result<SearchResponse, SearchError> {
         let source = self
             .sources
             .iter()
-            .find(|source| source_id == source.id())
+            .find(|source| source_id.as_id() == source.id())
             .ok_or_else(|| SearchError::InvalidResponse("未找到指定的音乐来源".to_string()))?;
         let result = source
             .search_typed(query, page, page_size, search_type)

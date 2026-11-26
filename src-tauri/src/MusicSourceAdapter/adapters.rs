@@ -1,13 +1,6 @@
-mod base;
-pub(crate) mod catalog;
-mod kugou;
-mod kuwo;
-mod migu;
-mod netease;
-pub(crate) mod playlist;
-mod qq;
+use super::platforms::{kugou, kuwo, migu, netease, qq};
 
-use crate::search::{
+use crate::MusicSourceAdapter::{
     error::SearchError,
     models::{MusicItem, PlaylistItem},
 };

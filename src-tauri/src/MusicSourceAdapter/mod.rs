@@ -1,0 +1,11 @@
+mod adapters;
+mod base;
+pub(crate) mod catalog;
+pub mod command;
+mod cover;
+mod error;
+mod gateway;
+mod models;
+mod platforms;
+pub(crate) mod playlist;
+mod service;

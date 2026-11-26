@@ -1,14 +1,15 @@
+#[allow(non_snake_case)]
+mod MusicSourceAdapter;
 #[cfg(desktop)]
 mod desktop;
-mod search;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
-        search::command::search_music,
-        search::command::discover_playlists,
-        search::playlist::load_playlist_tracks,
-        search::cover::load_search_cover
+        MusicSourceAdapter::command::search_music,
+        MusicSourceAdapter::command::discover_playlists,
+        MusicSourceAdapter::command::load_playlist_tracks,
+        MusicSourceAdapter::command::load_search_cover
     ]);
     let context = tauri::generate_context!();
     #[cfg(desktop)]

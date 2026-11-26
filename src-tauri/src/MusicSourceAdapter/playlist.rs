@@ -1,5 +1,5 @@
 use super::base::{artist_names, parse_u32, value_string, value_u32};
-use crate::search::models::CoverRef;
+use crate::MusicSourceAdapter::models::{CoverRef, SourceId};
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,16 +8,6 @@ use std::time::Duration;
 
 const PAGE_SIZE: u32 = 50;
 const MAX_BODY: usize = 16 * 1024 * 1024;
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Source {
-    Kw,
-    Kg,
-    Tx,
-    Wy,
-    Mg,
-}
 
 #[derive(Serialize)]
 pub struct Track {
@@ -51,9 +41,8 @@ async fn read_body(request: RequestBuilder) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
-#[tauri::command]
 pub async fn load_playlist_tracks(
-    source: Source,
+    source: SourceId,
     id: String,
     page: u32,
 ) -> Result<TrackPage, String> {
@@ -70,8 +59,8 @@ pub async fn load_playlist_tracks(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "无法创建歌单请求")?;
-    let paged = !matches!(source, Source::Tx);
-    let page_size = if matches!(source, Source::Kg) {
+    let paged = !matches!(source, SourceId::Qq);
+    let page_size = if matches!(source, SourceId::Kugou) {
         500
     } else {
         PAGE_SIZE
@@ -80,11 +69,11 @@ pub async fn load_playlist_tracks(
         return Err("此歌单不支持指定页码".into());
     }
     let request = match source {
-        Source::Kw => client.get(format!("https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid={id}&pn={}&rn={PAGE_SIZE}&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1", page-1)),
-        Source::Mg => client.get(format!("https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?playlistId={id}&pageNo={page}&pageSize={PAGE_SIZE}")),
-        Source::Tx => client.get(format!("https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid={id}&format=json&inCharset=utf8&outCharset=utf-8&platform=yqq.json")).header(reqwest::header::REFERER,"https://y.qq.com/"),
-        Source::Wy => return netease_tracks(&client, &id, page).await,
-        Source::Kg => client.get(format!("https://mobiles.kugou.com/api/v3/special/song?specialid={id}&page={page}&pagesize={page_size}&version=9108&plat=0")),
+        SourceId::Kuwo => client.get(format!("https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid={id}&pn={}&rn={PAGE_SIZE}&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1", page-1)),
+        SourceId::Migu => client.get(format!("https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?playlistId={id}&pageNo={page}&pageSize={PAGE_SIZE}")),
+        SourceId::Qq => client.get(format!("https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid={id}&format=json&inCharset=utf8&outCharset=utf-8&platform=yqq.json")).header(reqwest::header::REFERER,"https://y.qq.com/"),
+        SourceId::Netease => return netease_tracks(&client, &id, page).await,
+        SourceId::Kugou => client.get(format!("https://mobiles.kugou.com/api/v3/special/song?specialid={id}&page={page}&pagesize={page_size}&version=9108&plat=0")),
     };
     let body = read_body(request).await?;
     let (rows, total) = parse_list(source, &body)?;
@@ -150,7 +139,7 @@ async fn netease_tracks(client: &Client, id: &str, page: u32) -> Result<TrackPag
         tracks.extend(
             batch
                 .iter()
-                .filter_map(|entry| track(Source::Wy, by_id.get(&entry.id)?)),
+                .filter_map(|entry| track(SourceId::Netease, by_id.get(&entry.id)?)),
         );
     }
     Ok(TrackPage {
@@ -159,19 +148,19 @@ async fn netease_tracks(client: &Client, id: &str, page: u32) -> Result<TrackPag
     })
 }
 
-fn parse_list(source: Source, body: &[u8]) -> Result<(Vec<Value>, Option<u32>), String> {
+fn parse_list(source: SourceId, body: &[u8]) -> Result<(Vec<Value>, Option<u32>), String> {
     let text = String::from_utf8_lossy(body);
     let mut json: Value = serde_json::from_str(&text).map_err(|_| "无法解析平台返回的歌单")?;
     let (list_path, total) = match source {
-        Source::Kg if json["errcode"] == 0 => (
+        SourceId::Kugou if json["errcode"] == 0 => (
             "/data/info",
             Some(parse_u32(&json["data"]["total"]).ok_or("酷狗未返回歌单总数")?),
         ),
-        Source::Kw if json["result"] == "ok" => ("/musiclist", parse_u32(&json["total"])),
-        Source::Mg if json["code"] == "000000" => {
+        SourceId::Kuwo if json["result"] == "ok" => ("/musiclist", parse_u32(&json["total"])),
+        SourceId::Migu if json["code"] == "000000" => {
             ("/data/songList", parse_u32(&json["data"]["totalCount"]))
         }
-        Source::Tx if json["code"] == 0 => ("/cdlist/0/songlist", None),
+        SourceId::Qq if json["code"] == 0 => ("/cdlist/0/songlist", None),
         _ => return Err("歌单不存在、未公开或平台暂不可用".into()),
     };
     let rows = json
@@ -181,10 +170,10 @@ fn parse_list(source: Source, body: &[u8]) -> Result<(Vec<Value>, Option<u32>), 
     Ok((std::mem::take(rows), total))
 }
 
-fn track(source: Source, row: &Value) -> Option<Track> {
+fn track(source: SourceId, row: &Value) -> Option<Track> {
     let field = |key: &str| value_string(row, &[key]);
     let (id, title, artist, album, seconds, cover) = match source {
-        Source::Kw => (
+        SourceId::Kuwo => (
             field("id"),
             field("name"),
             field("artist"),
@@ -192,7 +181,7 @@ fn track(source: Source, row: &Value) -> Option<Track> {
             value_u32(&row["duration"]),
             CoverRef::image(value_string(row, &["albumpic", "musicPic", "artistPic"])),
         ),
-        Source::Mg => {
+        SourceId::Migu => {
             let url = value_string(row, &["img2", "img1"]);
             let url = if url.starts_with("/data/") {
                 format!("https://d.musicapp.migu.cn{url}")
@@ -208,7 +197,7 @@ fn track(source: Source, row: &Value) -> Option<Track> {
                 CoverRef::image(url),
             )
         }
-        Source::Tx => {
+        SourceId::Qq => {
             let mid = value_string(&row["album"], &["mid"]);
             let cover = (!mid.is_empty() && mid.bytes().all(|byte| byte.is_ascii_alphanumeric()))
                 .then(|| CoverRef::Image {
@@ -223,7 +212,7 @@ fn track(source: Source, row: &Value) -> Option<Track> {
                 cover,
             )
         }
-        Source::Wy => (
+        SourceId::Netease => (
             field("id"),
             field("name"),
             artist_names(&row["ar"]),
@@ -231,7 +220,7 @@ fn track(source: Source, row: &Value) -> Option<Track> {
             value_u32(&row["dt"]) / 1000,
             CoverRef::image(value_string(&row["al"], &["picUrl"])),
         ),
-        Source::Kg => {
+        SourceId::Kugou => {
             let hash = field("hash");
             let filename = field("filename");
             let (artist, title) = filename.split_once(" - ").unwrap_or(("", &filename));

@@ -77,7 +77,7 @@ src/                      Vue 界面、Quasar 加载入口与全局样式
 src/logic/                搜索、歌单目录和播放器等渲染进程逻辑
 src/ui/desktop/pages/     桌面主页、搜索页、歌单广场与歌单详情页
 src-tauri/                Tauri/Rust 应用与平台工程
-src-tauri/src/search/     搜索适配器、歌单目录和媒体数据命令
+src-tauri/src/MusicSourceAdapter/  音乐源中转层、搜索适配器、歌单目录和媒体数据命令
 src-tauri/capabilities/   Tauri v2 权限能力
 public/                   静态资源与 favicon
 ```
@@ -102,8 +102,9 @@ public/                   静态资源与 favicon
 src/ui/desktop/pages/SearchPage.vue
   -> src/logic/searchService.js
   -> Tauri invoke("search_music")
-  -> src-tauri/src/search/command.rs
-  -> src-tauri/src/search/service.rs
+  -> src-tauri/src/MusicSourceAdapter/command.rs
+  -> src-tauri/src/MusicSourceAdapter/gateway.rs
+  -> src-tauri/src/MusicSourceAdapter/service.rs
      -> MusicSourceAdapter trait
      -> KuwoAdapter / KugouAdapter / QqAdapter / NeteaseAdapter / MiguAdapter
      -> 统一 SearchResponse
@@ -111,7 +112,7 @@ src/ui/desktop/pages/SearchPage.vue
 
 歌单广场复用同一组平台适配器旁的目录模块：Rust 负责加载平台分类、热门标签、排序和歌单卡片数据，前端仅维护筛选状态、分页和展示。分类元数据在进入歌单页时与首屏列表一起加载，并按请求参数缓存；歌单详情仍通过 `load_playlist_tracks` 延迟加载。
 
-Rust 侧在 `src-tauri/src/search/` 下组织命令、模型、错误和服务。`adapters/` 按平台保存独立适配器及共享 HTTP 实现；新增平台应实现 `MusicSourceAdapter`、在 `adapters.rs` 注册并加入前端的平台选项。搜索接口未返回时长时，列表显示「—」。
+Rust 侧在 `src-tauri/src/MusicSourceAdapter/` 下组织对外命令、中转层、模型、错误、服务和平台适配器；各平台实现位于 `platforms/<platform>/`。外部调用只能经过 `gateway.rs` 暴露的归一化接口；平台标识校验和不支持平台报错也由中转层完成。各平台适配器及共享 HTTP 实现均封装在该目录内；新增平台应在 `platforms/` 增加实现、在 `adapters.rs` 注册并加入前端的平台选项。搜索接口未返回时长时，列表显示「—」。
 
 封面进入列表可视区域时，前端通过 `load_search_cover` 按需请求。Rust 只从已知 HTTPS 图片域名加载封面；封面缺失或加载失败时显示占位图，不影响搜索和分页。
 

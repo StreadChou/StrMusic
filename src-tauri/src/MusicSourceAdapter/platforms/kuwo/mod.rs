@@ -1,8 +1,8 @@
-use super::{
-    MusicSourceAdapter, SourceSearchResult,
+use crate::MusicSourceAdapter::{
+    adapters::{MusicSourceAdapter, SourceSearchResult},
     base::{SourceAdapterBase, search_rows, value_string, value_u32},
 };
-use crate::search::{
+use crate::MusicSourceAdapter::{
     error::SearchError,
     models::{CoverRef, MusicItem, PlaylistItem},
 };

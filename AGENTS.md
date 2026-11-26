@@ -28,7 +28,7 @@ src/                     Vue 界面、Quasar 加载入口与全局样式
 src/logic/               跨平台搜索等渲染进程逻辑与服务封装
 src/ui/desktop/pages/    桌面端主页、搜索页与歌单详情页
 src-tauri/               Rust 后端、Tauri 配置和平台工程
-src-tauri/src/search/    搜索命令、服务、模型及音乐源适配器
+src-tauri/src/MusicSourceAdapter/  音乐源中转层、命令、模型及平台适配器
 src-tauri/src/           命令、服务、状态与平台适配代码
 src-tauri/src/desktop.rs  桌面托盘、主窗口生命周期与透明窗口配置
 src-tauri/capabilities/  Tauri v2 权限能力配置
@@ -80,7 +80,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。
 - 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
 - 主进程负责文件系统、媒体扫描、持久化和平台 API；渲染进程逻辑层负责播放队列、当前曲目、收藏等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
-- 音乐平台搜索请求和响应解析放在 Rust 主进程；各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，由前端通过 `search_music` Tauri command 调用。前端只负责搜索输入、路由、结果展示和分页。
+- 音乐平台搜索请求和响应解析放在 Rust 主进程；外部命令只能调用 `src-tauri/src/MusicSourceAdapter` 中的中转接口，由中转层归一化请求并选择 `platforms/<platform>/` 下的具体适配器。各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，前端只负责搜索输入、路由、结果展示和分页。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。
 - 酷我歌单接口可能返回带单引号的对象文本，由 Rust 的 `json5` 依赖解析；其他搜索接口保持严格 JSON 解析。
 - 搜索结果中的歌单通过 `load_playlist_tracks` 读取平台公开的曲目；该命令只接受预设平台、数字歌单 ID 和页码。详情页与桌面壳层共用经过 `load_search_cover` 校验的封面，不向 WebView 开放新网络权限。

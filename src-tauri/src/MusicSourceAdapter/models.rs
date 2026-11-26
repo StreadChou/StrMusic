@@ -1,9 +1,48 @@
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 pub const DEFAULT_PAGE_SIZE: u32 = 20;
 pub const MAX_PAGE_SIZE: u32 = 50;
 pub const DEFAULT_SOURCE: &str = "kw";
 pub const DEFAULT_SEARCH_TYPE: &str = "music";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceId {
+    Kuwo,
+    Kugou,
+    Qq,
+    Netease,
+    Migu,
+}
+
+impl SourceId {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "kw" => Some(Self::Kuwo),
+            "kg" => Some(Self::Kugou),
+            "tx" => Some(Self::Qq),
+            "wy" => Some(Self::Netease),
+            "mg" => Some(Self::Migu),
+            _ => None,
+        }
+    }
+
+    pub const fn as_id(self) -> &'static str {
+        match self {
+            Self::Kuwo => "kw",
+            Self::Kugou => "kg",
+            Self::Qq => "tx",
+            Self::Netease => "wy",
+            Self::Migu => "mg",
+        }
+    }
+}
+
+impl fmt::Display for SourceId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_id())
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct SearchRequest {
@@ -12,6 +51,15 @@ pub struct SearchRequest {
     pub page_size: Option<u32>,
     pub source: Option<String>,
     pub search_type: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlaylistCatalogRequest {
+    pub source: Option<String>,
+    pub sort: Option<String>,
+    pub tag: Option<String>,
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

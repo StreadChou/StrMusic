@@ -9,7 +9,6 @@ const MAX_MIGU_IMAGE_BYTES: usize = 4 * MAX_IMAGE_BYTES;
 const MAX_QQ_PLAYLIST_IMAGE_BYTES: usize = 2 * MAX_IMAGE_BYTES;
 const KUGOU_DETAILS_URL: &str = "https://m.kugou.com/app/i/getSongInfo.php";
 
-#[tauri::command]
 pub async fn load_search_cover(cover: CoverRef) -> Option<String> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     let client = CLIENT

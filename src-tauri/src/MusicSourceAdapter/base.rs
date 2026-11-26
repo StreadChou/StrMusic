@@ -1,4 +1,4 @@
-use crate::search::error::SearchError;
+use crate::MusicSourceAdapter::error::SearchError;
 use reqwest::{Client, RequestBuilder, Response};
 use serde_json::Value;
 

@@ -1,13 +1,13 @@
 use super::base::{value_string, value_u32};
-use crate::search::models::{
-    CoverRef, PlaylistCatalog, PlaylistItem, PlaylistSort, PlaylistTag, PlaylistTagGroup,
+use crate::MusicSourceAdapter::models::{
+    CoverRef, PlaylistCatalog, PlaylistItem, PlaylistSort, PlaylistTag, PlaylistTagGroup, SourceId,
 };
 use reqwest::{Client, RequestBuilder};
 use serde_json::Value;
 
 pub async fn load(
     client: &Client,
-    source: &str,
+    source: SourceId,
     sort: Option<&str>,
     tag: Option<&str>,
     page: u32,
@@ -16,7 +16,7 @@ pub async fn load(
     let page = page.max(1);
     let page_size = page_size.clamp(1, 48);
     match source {
-        "kw" => {
+        SourceId::Kuwo => {
             kuwo(
                 client,
                 sort.filter(|value| !value.is_empty()).unwrap_or("hot"),
@@ -26,7 +26,7 @@ pub async fn load(
             )
             .await
         }
-        "kg" => {
+        SourceId::Kugou => {
             kugou(
                 client,
                 sort.filter(|value| !value.is_empty()).unwrap_or("5"),
@@ -36,7 +36,7 @@ pub async fn load(
             )
             .await
         }
-        "wy" => {
+        SourceId::Netease => {
             netease(
                 client,
                 sort.filter(|value| !value.is_empty()).unwrap_or("hot"),
@@ -46,7 +46,7 @@ pub async fn load(
             )
             .await
         }
-        "tx" => {
+        SourceId::Qq => {
             qq(
                 client,
                 sort.filter(|value| !value.is_empty()).unwrap_or("-1"),
@@ -56,8 +56,7 @@ pub async fn load(
             )
             .await
         }
-        "mg" => migu(client, tag, page, page_size).await,
-        _ => Err("未找到指定的音乐来源".to_owned()),
+        SourceId::Migu => migu(client, tag, page, page_size).await,
     }
 }
 
@@ -655,8 +654,9 @@ mod tests {
             .user_agent("StrMusic/0.1")
             .build()
             .expect("client");
-        let result = tauri::async_runtime::block_on(load(&client, "kw", Some("hot"), None, 1, 6))
-            .expect("kuwo catalog");
+        let result =
+            tauri::async_runtime::block_on(load(&client, SourceId::Kuwo, Some("hot"), None, 1, 6))
+                .expect("kuwo catalog");
         assert!(!result.items.is_empty(), "kuwo returned no playlist items");
         assert!(!result.tag_groups.is_empty(), "kuwo returned no tag groups");
     }
@@ -667,9 +667,15 @@ mod tests {
             .user_agent("StrMusic/0.1")
             .build()
             .expect("client");
-        let result =
-            tauri::async_runtime::block_on(load(&client, "kw", Some("hot"), Some("211-43"), 1, 6))
-                .expect("kuwo zone catalog");
+        let result = tauri::async_runtime::block_on(load(
+            &client,
+            SourceId::Kuwo,
+            Some("hot"),
+            Some("211-43"),
+            1,
+            6,
+        ))
+        .expect("kuwo zone catalog");
         assert!(
             !result.items.is_empty(),
             "kuwo zone returned no playlist items"
@@ -682,18 +688,24 @@ mod tests {
             .user_agent("StrMusic/0.1")
             .build()
             .expect("client");
-        for source in ["kw", "kg", "wy", "tx", "mg"] {
+        for source in [
+            SourceId::Kuwo,
+            SourceId::Kugou,
+            SourceId::Netease,
+            SourceId::Qq,
+            SourceId::Migu,
+        ] {
             let result = tauri::async_runtime::block_on(load(&client, source, None, None, 1, 6))
-                .unwrap_or_else(|error| panic!("{source} catalog failed: {error}"));
+                .unwrap_or_else(|error| panic!("{source:?} catalog failed: {error}"));
             eprintln!(
-                "{source}: items={} tags={} groups={}",
+                "{source:?}: items={} tags={} groups={}",
                 result.items.len(),
                 result.hot_tags.len(),
                 result.tag_groups.len()
             );
             assert!(
                 !result.items.is_empty(),
-                "{source} returned no playlist items"
+                "{source:?} returned no playlist items"
             );
         }
     }
