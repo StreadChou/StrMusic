@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { loadSearchCover } from "../../../logic/searchService";
 import DesktopIcon from "./DesktopIcon.vue";
 
@@ -11,28 +11,49 @@ const frame = ref(null);
 const image = ref(null);
 let observer;
 let active = true;
+let requestId = 0;
+let stopCoverWatch;
 
-async function load() {
-  const preview = await loadSearchCover(props.cover);
-  if (active) image.value = preview;
+async function load(cover) {
+  const id = ++requestId;
+  const preview = await loadSearchCover(cover);
+  if (active && id === requestId) image.value = preview;
 }
 
-onMounted(() => {
-  if (!props.cover) return;
-  if (typeof IntersectionObserver === "undefined") {
-    void load();
+function observeCover() {
+  observer?.disconnect();
+  observer = null;
+  if (!props.cover) {
+    requestId += 1;
+    image.value = null;
     return;
   }
+  if (typeof IntersectionObserver === "undefined") {
+    void load(props.cover);
+    return;
+  }
+  const target = frame.value;
+  if (!target) return;
   observer = new IntersectionObserver((entries) => {
     if (!active || !entries.some((entry) => entry.isIntersecting)) return;
     observer.disconnect();
-    void load();
-  }, { root: frame.value.closest(".search-results"), rootMargin: "96px 0px" });
-  observer.observe(frame.value);
+    void load(props.cover);
+  }, { root: target.closest(".search-results"), rootMargin: "96px 0px" });
+  observer.observe(target);
+}
+
+onMounted(() => {
+  observeCover();
+  stopCoverWatch = watch(() => props.cover, () => {
+    image.value = null;
+    observeCover();
+  });
 });
 
 onBeforeUnmount(() => {
   active = false;
+  requestId += 1;
+  stopCoverWatch?.();
   observer?.disconnect();
 });
 </script>

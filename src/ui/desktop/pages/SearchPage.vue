@@ -1,6 +1,7 @@
 <script setup>
 import { searchPlatforms } from "../../../logic/searchService";
 import { useSearchResults } from "../../../logic/useSearchResults";
+import { usePlayerStore } from "../../../logic/playerStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
 
@@ -10,6 +11,7 @@ const props = defineProps({
   searchType: { type: String, required: true },
 });
 const emit = defineEmits(["search", "open-playlist"]);
+const player = usePlayerStore();
 const { page, loading, error, result, totalPages, changePage, retry } = useSearchResults(
   () => props.query,
   () => props.source,
@@ -61,10 +63,10 @@ function formatDuration(seconds) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in result.items" :key="`${item.source}-${item.id}`">
+          <tr v-for="item in result.items" :key="`${item.source}-${item.id}`" class="search-song-row" :class="{ 'search-song-row--active': player.currentTrack?.id === item.id && player.currentTrack?.source === item.source }" @click="player.play(item)">
             <td>
               <div class="search-song">
-                <SearchCover :cover="item.cover" />
+                <button type="button" class="search-song-play" aria-label="加入并播放" @click.stop="player.play(item)"><SearchCover :cover="item.cover" /><span class="search-song-play-icon"><DesktopIcon name="play" /></span></button>
                 <div class="search-song-text">
                   <strong :title="item.title">{{ item.title }}</strong>
                   <span v-if="item.album" class="search-song-album" aria-hidden="true">{{ item.album }}</span>

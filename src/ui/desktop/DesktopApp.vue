@@ -128,45 +128,47 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
 </script>
 
 <template>
-  <q-layout view="lHh Lpr lFf" class="desktop-shell" :class="{ 'rounded-window': native && !maximized && !fullscreen }">
+  <q-layout view="hHh lpr lFf" class="desktop-shell" :class="{ 'rounded-window': native && !maximized && !fullscreen }">
     <div class="desktop-backdrop" aria-hidden="true">
       <img :src="defaultBackdrop" alt="" />
       <Transition name="backdrop-fade">
         <div v-if="backdropCover" :key="backdropCover" class="backdrop-cover"><img :src="backdropCover" alt="" /></div>
       </Transition>
     </div>
-    <q-drawer v-model="drawerOpen" show-if-above :behavior="native ? 'desktop' : 'default'" :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
-      <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" :favorite-playlists="visibleFavorites" :native="native" :maximized="maximized" @select="selectNavigation" @open-playlist="openFavoritePlaylist" @window-action="windowAction" />
-    </q-drawer>
-    <q-page-container class="desktop-page-container">
-      <q-page class="desktop-content-page" :style-fn="pageStyle">
-        <DesktopHeader
-          v-model="headerQuery"
-          :can-go-back="canGoBack"
-          :can-go-forward="canGoForward"
-          @back="goBack"
-          @forward="goForward"
-          @search="openSearch"
-        />
-        <HomePage v-if="activeNav === 'home'" />
-        <PlaylistHubPage v-show="activeNav === 'playlists'" @open-playlist="openPlaylist" />
-        <MusicSourcesPage v-if="activeNav === 'music-sources'" />
-        <SearchPage
-          v-if="(activeNav === 'search' || playlist) && searchRoute.query"
-          v-show="activeNav === 'search'"
-          :query="searchRoute.query"
-          :source="searchRoute.source"
-          :search-type="searchRoute.searchType"
-          @search="openSearch"
-          @open-playlist="openPlaylist"
-        />
-        <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" />
-        <main v-else-if="activeNav === 'search' && !searchRoute.query" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
-        <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'playlists' && activeNav !== 'music-sources'" class="empty-content-center" aria-label="内容区域">
-          {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
-        </main>
-      </q-page>
-    </q-page-container>
-    <DesktopPlayerBar v-if="player.hasCurrentTrack" :player="player" />
+    <div class="desktop-workspace">
+      <q-drawer v-model="drawerOpen" show-if-above :behavior="native ? 'desktop' : 'default'" :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
+        <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" :favorite-playlists="visibleFavorites" :native="native" :maximized="maximized" @select="selectNavigation" @open-playlist="openFavoritePlaylist" @window-action="windowAction" />
+      </q-drawer>
+      <q-page-container class="desktop-page-container">
+        <q-page class="desktop-content-page" :style-fn="pageStyle">
+          <DesktopHeader
+            v-model="headerQuery"
+            :can-go-back="canGoBack"
+            :can-go-forward="canGoForward"
+            @back="goBack"
+            @forward="goForward"
+            @search="openSearch"
+          />
+          <HomePage v-if="activeNav === 'home'" />
+          <PlaylistHubPage v-show="activeNav === 'playlists'" @open-playlist="openPlaylist" />
+          <MusicSourcesPage v-if="activeNav === 'music-sources'" />
+          <SearchPage
+            v-if="(activeNav === 'search' || playlist) && searchRoute.query"
+            v-show="activeNav === 'search'"
+            :query="searchRoute.query"
+            :source="searchRoute.source"
+            :search-type="searchRoute.searchType"
+            @search="openSearch"
+            @open-playlist="openPlaylist"
+          />
+          <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" />
+          <main v-else-if="activeNav === 'search' && !searchRoute.query" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
+          <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'playlists' && activeNav !== 'music-sources'" class="empty-content-center" aria-label="内容区域">
+            {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
+          </main>
+        </q-page>
+      </q-page-container>
+    </div>
+    <DesktopPlayerBar v-if="player.queueLength > 0" :player="player" />
   </q-layout>
 </template>
