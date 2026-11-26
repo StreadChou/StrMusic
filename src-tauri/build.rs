@@ -20,6 +20,13 @@ fn main() {
         "set_music_source_enabled",
         "delete_music_source",
         "reorder_music_sources",
+        "resolve_music_url",
+        "source_runtime_bootstrap",
+        "source_runtime_start",
+        "source_runtime_inited",
+        "source_runtime_failed",
+        "source_runtime_response",
+        "source_runtime_http",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(commands);
     if let Err(error) = tauri_build::try_build(attributes) {

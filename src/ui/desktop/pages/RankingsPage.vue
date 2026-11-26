@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
+import { usePlayerStore } from "../../../logic/playerStore";
 import { useRankings } from "../../../logic/useRankings";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
@@ -10,6 +11,7 @@ const OVERSCAN_ROWS = 5;
 const MAX_VIRTUAL_TRACKS = 1000;
 
 const source = ref(defaultSearchSource);
+const player = usePlayerStore();
 const scrollArea = ref(null);
 const scrollTop = ref(0);
 const viewportHeight = ref(0);
@@ -98,6 +100,28 @@ function formatDuration(seconds) {
   const value = Number(seconds) || 0;
   if (!value) return "—";
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+}
+
+function toTrack(track) {
+  return {
+    ...track,
+    source: source.value,
+    source_name: currentSourceLabel.value,
+  };
+}
+
+function isCurrentTrack(track) {
+  return player.currentTrack?.id === track.id && player.currentTrack?.source === source.value;
+}
+
+function playTrack(track) {
+  player.play(toTrack(track));
+}
+
+function playAll() {
+  if (tracks.value.length) {
+    player.setQueue(tracks.value.map(toTrack), { index: 0, autoplay: true });
+  }
 }
 
 watch(selectedBoardId, async () => {
@@ -194,6 +218,9 @@ onBeforeUnmount(() => {
                 <span v-if="selectedBoard.update_note">{{ selectedBoard.update_note }}</span>
                 <span v-if="selectedBoard.play_count">{{ formatCompact(selectedBoard.play_count) }} 次播放</span>
               </div>
+              <button type="button" class="ranking-play-all" :disabled="!tracks.length" @click="playAll">
+                <DesktopIcon name="play" />播放全部
+              </button>
             </div>
           </header>
 
@@ -235,8 +262,14 @@ onBeforeUnmount(() => {
                     v-for="row in visibleRows"
                     :key="row.track ? `${row.track.rank}-${row.track.id}` : `placeholder-${row.index}`"
                     class="ranking-track-row"
-                    :class="{ 'ranking-track-row--placeholder': !row.track }"
+                    :class="{
+                      'ranking-track-row--placeholder': !row.track,
+                      'ranking-track-row--active': row.track && isCurrentTrack(row.track),
+                    }"
                     role="listitem"
+                    :tabindex="row.track ? 0 : -1"
+                    @click="row.track && playTrack(row.track)"
+                    @keydown.enter="row.track && playTrack(row.track)"
                   >
                     <template v-if="row.track">
                       <span class="ranking-position" :class="{ 'ranking-position--podium': row.track.rank <= 3 }">{{ row.track.rank }}</span>
@@ -582,6 +615,28 @@ onBeforeUnmount(() => {
   color: #aeadb7;
   font-size: 9px;
 }
+.ranking-play-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--red);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ranking-play-all:disabled {
+  cursor: default;
+  opacity: .45;
+}
+.ranking-play-all .desktop-icon {
+  width: 13px;
+  height: 13px;
+}
 .ranking-track-panel {
   position: relative;
   display: flex;
@@ -640,9 +695,19 @@ onBeforeUnmount(() => {
   min-height: 58px;
   padding: 7px 16px;
   border-bottom: 1px solid rgba(255, 255, 255, .045);
+  cursor: pointer;
+  outline: none;
 }
 .ranking-track-row:hover { background: rgba(255, 255, 255, .035); }
+.ranking-track-row:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(250, 59, 85, .45);
+}
+.ranking-track-row--active,
+.ranking-track-row--active:hover {
+  background: rgba(250, 59, 85, .09);
+}
 .ranking-track-row--placeholder:hover { background: transparent; }
+.ranking-track-row--placeholder { cursor: default; }
 .ranking-position {
   color: #8d8d99;
   font-size: 13px;

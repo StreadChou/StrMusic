@@ -1,8 +1,8 @@
 use super::{
     base::{artist_names, value_string, value_u32},
     models::{
-        CoverRef, MAX_RANKING_PAGE_SIZE, MAX_RANKING_TRACKS, RankingBoard, RankingCatalog,
-        RankingTrack, RankingTrackList, RankingTrackPage, SourceId,
+        CoverRef, MAX_RANKING_PAGE_SIZE, MAX_RANKING_TRACKS, PlaybackMeta, RankingBoard,
+        RankingCatalog, RankingTrack, RankingTrackList, RankingTrackPage, SourceId,
     },
 };
 use reqwest::{Client, RequestBuilder, header::REFERER};
@@ -373,6 +373,7 @@ async fn kuwo_tracks(
                 value_string(row, &["album"]),
                 value_u32(&row["song_duration"]),
                 None,
+                None,
             )
         })
         .collect::<Vec<_>>();
@@ -426,7 +427,7 @@ async fn kugou_tracks(
             let artist = kugou_artists(row);
             let hash = value_string(row, &["hash"]);
             let cover = cover_ref(row, &["album_sizable_cover"])
-                .or_else(|| (!hash.is_empty()).then_some(CoverRef::Kugou { hash }));
+                .or_else(|| (!hash.is_empty()).then(|| CoverRef::Kugou { hash: hash.clone() }));
             ranked_track(
                 offset + index as u32 + 1,
                 value_string(row, &["audio_id", "album_audio_id", "hash"]),
@@ -443,6 +444,12 @@ async fn kugou_tracks(
                 value_string(row, &["remark"]),
                 value_u32(&row["duration"]),
                 cover,
+                PlaybackMeta {
+                    hash: (!hash.is_empty()).then_some(hash),
+                    album_audio_id: Some(value_string(row, &["album_audio_id", "audio_id"])),
+                    ..PlaybackMeta::default()
+                }
+                .into_option(),
             )
         })
         .collect::<Vec<_>>();
@@ -487,7 +494,7 @@ async fn qq_tracks(
             let data = &row["data"];
             let album_mid = value_string(data, &["albummid"]);
             let singer_mid = value_string(&data["singer"][0], &["mid"]);
-            let cover = [(album_mid, "T002"), (singer_mid, "T001")]
+            let cover = [(album_mid.clone(), "T002"), (singer_mid, "T001")]
                 .into_iter()
                 .find(|(mid, _)| {
                     !mid.is_empty() && mid.bytes().all(|byte| byte.is_ascii_alphanumeric())
@@ -503,6 +510,13 @@ async fn qq_tracks(
                 value_string(data, &["albumname"]),
                 value_u32(&data["interval"]),
                 cover,
+                PlaybackMeta {
+                    song_id: Some(value_string(data, &["songid"])),
+                    str_media_mid: Some(value_string(&data["file"], &["media_mid", "strMediaMid"])),
+                    album_mid: (!album_mid.is_empty()).then_some(album_mid),
+                    ..PlaybackMeta::default()
+                }
+                .into_option(),
             )
         })
         .collect::<Vec<_>>();
@@ -558,6 +572,7 @@ async fn netease_tracks(
                 value_string(album, &["name"]),
                 duration,
                 cover_ref(album, &["picUrl", "blurPicUrl"]),
+                None,
             )
         })
         .collect::<Vec<_>>();
@@ -612,6 +627,12 @@ async fn migu_tracks(
                 value_string(song, &["album"]),
                 parse_clock_duration(&value_string(song, &["length"])),
                 cover,
+                PlaybackMeta {
+                    song_id: Some(value_string(song, &["songId"])),
+                    copyright_id: Some(value_string(song, &["copyrightId"])),
+                    ..PlaybackMeta::default()
+                }
+                .into_option(),
             )
         })
         .collect::<Vec<_>>();
@@ -627,6 +648,7 @@ async fn migu_tracks(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ranked_track(
     rank: u32,
     id: String,
@@ -635,6 +657,7 @@ fn ranked_track(
     album: String,
     duration_seconds: u32,
     cover: Option<CoverRef>,
+    playback: Option<PlaybackMeta>,
 ) -> Option<RankingTrack> {
     if id.is_empty() || title.is_empty() {
         return None;
@@ -647,6 +670,7 @@ fn ranked_track(
         album,
         duration_seconds,
         cover,
+        playback,
     })
 }
 
@@ -812,6 +836,7 @@ mod tests {
                 album: String::new(),
                 duration_seconds: 0,
                 cover: None,
+                playback: None,
             })
             .collect::<Vec<_>>();
         let page = track_page(SourceId::Kuwo, "93", page_slice(&tracks, 2, 2), 3, 2, 2);

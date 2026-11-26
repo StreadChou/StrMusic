@@ -5,7 +5,7 @@ pub mod command;
 mod cover;
 mod error;
 mod gateway;
-mod models;
+pub(crate) mod models;
 mod platforms;
 pub(crate) mod playlist;
 pub(crate) mod ranking;

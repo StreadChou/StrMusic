@@ -4,7 +4,7 @@ use crate::MusicSourceAdapter::{
 };
 use crate::MusicSourceAdapter::{
     error::SearchError,
-    models::{CoverRef, MusicItem, PlaylistItem},
+    models::{CoverRef, MusicItem, PlaybackMeta, PlaylistItem},
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -68,7 +68,7 @@ impl MusicSourceAdapter for KugouAdapter {
                 let cover = CoverRef::image(
                     value_string(item, &["AlbumImage", "Image"]).replace("{size}", "150"),
                 )
-                .or_else(|| (!hash.is_empty()).then_some(CoverRef::Kugou { hash }));
+                .or_else(|| (!hash.is_empty()).then_some(CoverRef::Kugou { hash: hash.clone() }));
                 Some(MusicItem {
                     id,
                     title,
@@ -78,6 +78,12 @@ impl MusicSourceAdapter for KugouAdapter {
                     source: self.id().to_string(),
                     source_name: self.name().to_string(),
                     cover,
+                    playback: PlaybackMeta {
+                        hash: (!hash.is_empty()).then_some(hash),
+                        album_audio_id: Some(value_string(item, &["MixSongID"])),
+                        ..PlaybackMeta::default()
+                    }
+                    .into_option(),
                 })
             })
             .collect();

@@ -168,7 +168,7 @@ function formatDate(seconds) {
       <div>
         <span class="sources-kicker">SETTINGS / SOURCES</span>
         <h1>音乐源设置</h1>
-        <p>导入并管理自定义音乐接口。本次仅提供配置管理，启用状态或排序暂不会改变搜索与播放流程。</p>
+        <p>启用后的 LX Music 音乐源会按排序依次尝试解析播放地址；脚本在隔离运行窗口中执行，不获得主窗口或本地文件访问权限。</p>
       </div>
       <div class="sources-heading-actions">
         <button type="button" class="primary" :disabled="!desktopAvailable || mutating" @click="openImportDialog">

@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
 pub use models::*;
+pub(crate) use models::{MusicSourceRuntimeConfig, MusicSourceRuntimeRef};
+pub(crate) use music_source::validate_remote_url;
 
 pub struct AppStorage {
     database: Database,
@@ -31,6 +33,17 @@ impl AppStorage {
     }
     pub fn files(&self) -> &FileStore {
         &self.files
+    }
+    pub(crate) fn enabled_music_source_refs(
+        &self,
+    ) -> Result<Vec<MusicSourceRuntimeRef>, StorageError> {
+        self.database.list_enabled_music_source_refs()
+    }
+    pub(crate) fn music_source_runtime_config(
+        &self,
+        id: i64,
+    ) -> Result<MusicSourceRuntimeConfig, StorageError> {
+        self.database.music_source_runtime_config(id)
     }
 }
 

@@ -87,6 +87,7 @@ impl MusicSourceAdapter for KuwoAdapter {
                     source: self.id().to_string(),
                     source_name: self.name().to_string(),
                     cover,
+                    playback: None,
                 })
             })
             .collect();

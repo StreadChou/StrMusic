@@ -79,7 +79,7 @@ function submit() {
               :disabled="busy"
             />
           </label>
-          <p class="source-dialog-hint">Rust 后端会下载并校验脚本，仅保存配置，不会立即执行。单文件上限 9 MB，最多跟随 3 次重定向。</p>
+          <p class="source-dialog-hint">Rust 后端会下载并校验脚本；启用后脚本会在隔离运行窗口中执行，用于解析播放地址。单文件上限 9 MB，最多跟随 3 次重定向。</p>
           <p v-if="visibleError" class="source-dialog-error" role="alert">{{ visibleError }}</p>
           <footer class="source-dialog-actions">
             <button type="button" :disabled="busy" @click="close">取消</button>

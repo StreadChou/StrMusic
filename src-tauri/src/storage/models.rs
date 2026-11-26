@@ -83,6 +83,25 @@ pub struct ReorderMusicSourcesRequest {
     pub ids: Vec<i64>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct MusicSourceRuntimeRef {
+    pub id: i64,
+    pub name: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MusicSourceRuntimeConfig {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub author: String,
+    pub version: String,
+    pub homepage: String,
+    pub updated_at: i64,
+    pub script: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoritePlaylist {

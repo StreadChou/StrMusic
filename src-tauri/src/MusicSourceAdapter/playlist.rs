@@ -1,5 +1,5 @@
 use super::base::{artist_names, parse_u32, value_string, value_u32};
-use crate::MusicSourceAdapter::models::{CoverRef, SourceId};
+use crate::MusicSourceAdapter::models::{CoverRef, PlaybackMeta, SourceId};
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +17,8 @@ pub struct Track {
     album: String,
     duration_seconds: u32,
     cover: Option<CoverRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playback: Option<PlaybackMeta>,
 }
 
 #[derive(Serialize)]
@@ -172,7 +174,7 @@ fn parse_list(source: SourceId, body: &[u8]) -> Result<(Vec<Value>, Option<u32>)
 
 fn track(source: SourceId, row: &Value) -> Option<Track> {
     let field = |key: &str| value_string(row, &[key]);
-    let (id, title, artist, album, seconds, cover) = match source {
+    let (id, title, artist, album, seconds, cover, playback) = match source {
         SourceId::Kuwo => (
             field("id"),
             field("name"),
@@ -180,6 +182,7 @@ fn track(source: SourceId, row: &Value) -> Option<Track> {
             field("album"),
             value_u32(&row["duration"]),
             CoverRef::image(value_string(row, &["albumpic", "musicPic", "artistPic"])),
+            None,
         ),
         SourceId::Migu => {
             let url = value_string(row, &["img2", "img1"]);
@@ -195,6 +198,12 @@ fn track(source: SourceId, row: &Value) -> Option<Track> {
                 field("album"),
                 value_u32(&row["duration"]),
                 CoverRef::image(url),
+                PlaybackMeta {
+                    song_id: Some(field("songId")),
+                    copyright_id: Some(field("copyrightId")),
+                    ..PlaybackMeta::default()
+                }
+                .into_option(),
             )
         }
         SourceId::Qq => {
@@ -210,6 +219,13 @@ fn track(source: SourceId, row: &Value) -> Option<Track> {
                 value_string(&row["album"], &["name"]),
                 value_u32(&row["interval"]),
                 cover,
+                PlaybackMeta {
+                    song_id: Some(field("id")),
+                    str_media_mid: Some(value_string(&row["file"], &["media_mid"])),
+                    album_mid: (!mid.is_empty()).then_some(mid),
+                    ..PlaybackMeta::default()
+                }
+                .into_option(),
             )
         }
         SourceId::Netease => (
@@ -219,6 +235,7 @@ fn track(source: SourceId, row: &Value) -> Option<Track> {
             value_string(&row["al"], &["name"]),
             value_u32(&row["dt"]) / 1000,
             CoverRef::image(value_string(&row["al"], &["picUrl"])),
+            None,
         ),
         SourceId::Kugou => {
             let hash = field("hash");
@@ -231,6 +248,12 @@ fn track(source: SourceId, row: &Value) -> Option<Track> {
                 value_string(row, &["album_name", "remark"]),
                 value_u32(&row["duration"]),
                 (!hash.is_empty()).then_some(CoverRef::Kugou { hash }),
+                PlaybackMeta {
+                    hash: Some(field("hash")),
+                    album_audio_id: Some(value_string(row, &["album_audio_id", "audio_id"])),
+                    ..PlaybackMeta::default()
+                }
+                .into_option(),
             )
         }
     };
@@ -241,5 +264,6 @@ fn track(source: SourceId, row: &Value) -> Option<Track> {
         album,
         duration_seconds: seconds,
         cover,
+        playback,
     })
 }

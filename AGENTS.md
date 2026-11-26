@@ -6,7 +6,7 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 
 前端负责界面、播放状态和用户交互；Rust/Tauri 侧负责文件系统访问、媒体扫描、持久化及平台相关能力。涉及系统 API 的功能应优先放在 Rust 侧，通过明确的 Tauri command 暴露给前端。
 
-当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索、歌单目录和动态排行榜。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
+当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索、歌单目录、动态排行榜和自定义音乐源播放地址解析。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
 
 ## 技术栈
 
@@ -29,12 +29,13 @@ src/logic/               跨平台搜索等渲染进程逻辑与服务封装
 src/ui/desktop/pages/    桌面端主页、搜索页与歌单详情页
 src-tauri/               Rust 后端、Tauri 配置和平台工程
 src-tauri/src/MusicSourceAdapter/  音乐源中转层、命令、模型及平台适配器
+src-tauri/src/playback/       音乐源运行时、播放地址解析与媒体代理
 src-tauri/src/storage/         SQLite、文件存储、迁移和本地用户数据命令
 src-tauri/src/           命令、服务、状态与平台适配代码
 src-tauri/src/desktop.rs  桌面托盘、主窗口生命周期与透明窗口配置
 src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
-public/                  静态资源与 favicon
+public/                  静态资源、favicon 与 LX 音乐源运行时页面
 ```
 
 生成产物（`node_modules/`、`dist/`、`src-tauri/target/` 等）不要提交到版本库。
@@ -81,7 +82,9 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。
 - 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
 - 主进程负责文件系统、媒体扫描、SQLite 持久化和平台 API；外部歌单收藏、自定义音乐源配置等持久化数据通过 `src-tauri/src/storage/` 管理，数据库使用版本化迁移并放在系统应用数据目录；渲染进程逻辑层负责播放队列、当前曲目、收藏和音乐源列表等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
-- 自定义音乐源配置支持 URL 和本地 LX Music 脚本导入，由 Rust 侧完成协议、私网地址、大小和编码校验并存入 SQLite。当前只管理脚本、启停状态和排序，不执行脚本，也不接入搜索或播放；后续消费音乐源时必须另行设计脚本隔离、权限边界和失败降级。
+- 自定义音乐源配置支持 URL 和本地 LX Music 脚本导入，由 Rust 侧完成协议、私网地址、大小和编码校验并存入 SQLite。启用后的音乐源按排序参与播放地址解析，脚本只能运行在隐藏的 `music-source-runtime` WebView 中，并通过受限的 `source_runtime_http` 代理访问网络；不得把脚本直接注入主窗口，也不得向 WebView 开放通用网络、文件或系统权限。解析失败要按音乐源顺序和音质候选降级，并向用户返回可恢复错误。
+- 在线播放命令 `resolve_music_url` 由 Rust 校验平台、音质、曲目 ID 和播放元数据；解析出的媒体地址必须登记为短期 token，通过 `strmusic-media` 协议只向桌面主窗口提供，不得让前端直接加载任意外部媒体地址。自定义音乐源播放目前仅支持桌面端。
+- 播放队列、当前曲目、播放/暂停、进度、循环、随机和音量由 `src/logic/playerStore.js` 统一维护；UI 只调用 store 方法，不直接维护第二份播放状态。音频加载与切歌使用 generation 标记避免快速操作产生竞态。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；外部命令只能调用 `src-tauri/src/MusicSourceAdapter` 中的中转接口，由中转层归一化请求并选择 `platforms/<platform>/` 下的具体适配器。各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，前端只负责搜索输入、路由、结果展示和分页。
 - 排行榜目录与曲目同样由 Rust 主进程按平台动态获取，前端不得写死榜单 ID 或复用其他平台的榜单目录。榜单 ID、页码、页大小和曲目总量上限由中转层校验；曲目页使用固定行高虚拟滚动，并以平台总曲目数预先撑满滚动区域；用户首次滚动后通过 `load_all_ranking_tracks` 在后台一次性加载剩余曲目，不再使用「加载更多」。榜单选择和加载状态只保留在渲染进程内存中，不写入数据库。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。
