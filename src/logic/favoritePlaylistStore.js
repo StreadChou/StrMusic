@@ -1,4 +1,4 @@
-import { computed, ref } from "vue";
+import { computed, ref, toRaw } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   listFavoritePlaylists,
@@ -53,7 +53,7 @@ export function favoriteToPlaylist(favorite) {
     song_count: normalized.songCount || 0,
     source: normalized.providerId,
     source_name: source?.label || normalized.providerId,
-    cover: normalized.cover || null,
+    cover: normalized.cover ? toRaw(normalized.cover) : null,
     play_count: null,
   };
 }
