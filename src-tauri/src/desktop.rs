@@ -26,6 +26,7 @@ fn restore(app: &AppHandle) {
 }
 
 fn setup_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    crate::storage::initialize(app.handle())?;
     let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "tray-quit", "退出 StrMusic", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;

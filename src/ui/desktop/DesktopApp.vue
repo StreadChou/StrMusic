@@ -4,6 +4,7 @@ import { useDesktopWindow } from "./useDesktopWindow";
 import { usePlayerStore } from "../../logic/playerStore";
 import { defaultSearchSource, defaultSearchType, loadSearchCover, searchPlatforms } from "../../logic/searchService";
 import { discoverPlaylists } from "../../logic/playlistService";
+import { favoriteToPlaylist, loadFavoritePlaylists, useFavoritePlaylists } from "../../logic/favoritePlaylistStore";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopHeader from "./components/DesktopHeader.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
@@ -13,6 +14,7 @@ import PlaylistPage from "./pages/PlaylistPage.vue";
 import PlaylistHubPage from "./pages/PlaylistHubPage.vue";
 
 const player = usePlayerStore();
+const { visibleFavorites } = useFavoritePlaylists();
 const { native, maximized, fullscreen, windowAction } = useDesktopWindow();
 const activeNav = ref("home");
 const drawerOpen = ref(true);
@@ -99,6 +101,9 @@ function selectNavigation(id) {
 function openPlaylist(item) {
   navigate(`#/playlist/${item.source}/${item.id}`, { playlist: toRaw(item) });
 }
+function openFavoritePlaylist(favorite) {
+  openPlaylist(favoriteToPlaylist(favorite));
+}
 function openSearch(query, source = searchRoute.value.source || defaultSearchSource, searchType = searchRoute.value.searchType || defaultSearchType) {
   const search = { query, source, searchType };
   if (activeNav.value === "search") {
@@ -110,6 +115,7 @@ function openSearch(query, source = searchRoute.value.source || defaultSearchSou
   }
 }
 onMounted(() => {
+  void loadFavoritePlaylists().catch(() => {});
   void discoverPlaylists({ source: "kw", sort: "hot", page: 1 }).catch((error) => {
     console.warn("歌单目录预加载失败", error);
   });
@@ -129,7 +135,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
       </Transition>
     </div>
     <q-drawer v-model="drawerOpen" show-if-above :behavior="native ? 'desktop' : 'default'" :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
-      <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" :native="native" :maximized="maximized" @select="selectNavigation" @window-action="windowAction" />
+      <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" :favorite-playlists="visibleFavorites" :native="native" :maximized="maximized" @select="selectNavigation" @open-playlist="openFavoritePlaylist" @window-action="windowAction" />
     </q-drawer>
     <q-page-container class="desktop-page-container">
       <q-page class="desktop-content-page" :style-fn="pageStyle">

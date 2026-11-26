@@ -1,7 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities and song search with cover previews for the StrMusic main window",
-  "windows": ["main"],
-  "permissions": ["core:default", "allow-search-music", "allow-discover-playlists", "allow-load-search-cover", "allow-load-playlist-tracks"]
+  "description": "Core capabilities, music source commands, and local user data storage for the StrMusic main window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-search-music",
+    "allow-discover-playlists",
+    "allow-load-search-cover",
+    "allow-load-playlist-tracks",
+    "allow-save-favorite-playlist",
+    "allow-list-favorite-playlists",
+    "allow-remove-favorite-playlist",
+    "allow-write-user-file",
+    "allow-read-user-file",
+    "allow-delete-user-file"
+  ]
 }

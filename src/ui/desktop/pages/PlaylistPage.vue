@@ -1,5 +1,6 @@
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { useFavoritePlaylists } from "../../../logic/favoritePlaylistStore";
 import { usePlaylistTracks } from "../../../logic/usePlaylistTracks";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
@@ -7,8 +8,24 @@ import SearchCover from "../components/SearchCover.vue";
 const props = defineProps({ playlist: { type: Object, required: true }, image: { type: String, default: null } });
 const scrollArea = ref(null);
 const { tracks, loading, error, nextPage, load } = usePlaylistTracks(props.playlist.source, props.playlist.id);
+const { isFavoritePlaylist, toggleFavoritePlaylist } = useFavoritePlaylists();
+const favorite = computed(() => isFavoritePlaylist(props.playlist));
+const favoriteLoading = ref(false);
+const favoriteError = ref("");
 function duration(seconds) {
   return seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '—';
+}
+async function toggleFavorite() {
+  if (favoriteLoading.value) return;
+  favoriteLoading.value = true;
+  favoriteError.value = "";
+  try {
+    await toggleFavoritePlaylist(props.playlist);
+  } catch (cause) {
+    favoriteError.value = String(cause?.message || cause || "收藏操作失败");
+  } finally {
+    favoriteLoading.value = false;
+  }
 }
 </script>
 
@@ -23,8 +40,9 @@ function duration(seconds) {
         <p class="hero-meta">{{ playlist.author || '未知创建者' }}<span v-if="playlist.song_count"> · {{ playlist.song_count }} 首歌曲</span></p>
         <div class="hero-actions">
           <button type="button" disabled title="播放功能暂未开放"><DesktopIcon name="play" />播放全部</button>
-          <button type="button" disabled title="收藏功能暂未开放"><DesktopIcon name="heart" />收藏</button>
+          <button type="button" :aria-pressed="favorite" :disabled="favoriteLoading" :title="favorite ? '取消收藏' : '收藏歌单'" @click="toggleFavorite"><DesktopIcon name="heart" />{{ favorite ? '已收藏' : '收藏' }}</button>
         </div>
+        <p v-if="favoriteError" class="favorite-error" role="alert">{{ favoriteError }}</p>
       </div>
     </header>
     <q-virtual-scroll v-if="tracks.length" type="table" flat square separator="none" class="playlist-tracks" aria-label="歌单曲目"
@@ -60,6 +78,8 @@ function duration(seconds) {
 .hero-actions button, .track-status button { display: inline-flex; align-items: center; gap: 6px; color: white; background: #ffffff19; border: 1px solid #ffffff26; border-radius: 7px; padding: 7px 12px; font-size: 13px; }
 .hero-actions button:first-child { background: var(--red); border-color: transparent; }
 .hero-actions .desktop-icon { width: 15px; height: 15px; }
+.hero-actions button[aria-pressed="true"] { border-color: rgba(250, 59, 85, .65); background: rgba(250, 59, 85, .16); color: #ffdce2; }
+.favorite-error { margin: 8px 0 0; color: #ff9aa8; font-size: 11px; }
 .playlist-tracks { background: transparent; box-shadow: none; }
 .playlist-tracks :deep(table) { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
 .playlist-tracks th, .playlist-tracks td { padding: 7px 9px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
