@@ -16,7 +16,14 @@ pub fn run() {
         storage::command::remove_favorite_playlist,
         storage::command::write_user_file,
         storage::command::read_user_file,
-        storage::command::delete_user_file
+        storage::command::delete_user_file,
+        storage::command::list_music_sources,
+        storage::command::import_music_source_from_file,
+        storage::command::import_music_source_from_url,
+        storage::command::update_music_source,
+        storage::command::set_music_source_enabled,
+        storage::command::delete_music_source,
+        storage::command::reorder_music_sources
     ]);
     #[cfg(mobile)]
     let builder = builder.setup(|app| storage::initialize(app.handle()).map_err(Into::into));

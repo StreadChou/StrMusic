@@ -80,7 +80,8 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 桌面壳层由左侧导航、可伸缩内容区和条件渲染的底部播放器组成；底部播放器仅在逻辑层存在当前曲目时挂载，不能使用固定定位或为不存在的播放器预留空白。
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。
 - 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
-- 主进程负责文件系统、媒体扫描、SQLite 持久化和平台 API；当前仅将外部歌单收藏通过 `src-tauri/src/storage/` 管理，数据库使用版本化迁移并放在系统应用数据目录；渲染进程逻辑层负责播放队列、当前曲目、收藏等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
+- 主进程负责文件系统、媒体扫描、SQLite 持久化和平台 API；外部歌单收藏、自定义音乐源配置等持久化数据通过 `src-tauri/src/storage/` 管理，数据库使用版本化迁移并放在系统应用数据目录；渲染进程逻辑层负责播放队列、当前曲目、收藏和音乐源列表等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
+- 自定义音乐源配置支持 URL 和本地 LX Music 脚本导入，由 Rust 侧完成协议、私网地址、大小和编码校验并存入 SQLite。当前只管理脚本、启停状态和排序，不执行脚本，也不接入搜索或播放；后续消费音乐源时必须另行设计脚本隔离、权限边界和失败降级。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；外部命令只能调用 `src-tauri/src/MusicSourceAdapter` 中的中转接口，由中转层归一化请求并选择 `platforms/<platform>/` 下的具体适配器。各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，前端只负责搜索输入、路由、结果展示和分页。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。
 - 酷我歌单接口可能返回带单引号的对象文本，由 Rust 的 `json5` 依赖解析；其他搜索接口保持严格 JSON 解析。

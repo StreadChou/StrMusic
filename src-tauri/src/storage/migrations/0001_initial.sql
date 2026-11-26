@@ -27,3 +27,38 @@ CREATE TABLE IF NOT EXISTS favorite_playlists (
 -- 为收藏时间建立降序索引，提升按最近收藏时间读取列表的速度。
 CREATE INDEX IF NOT EXISTS idx_favorite_playlists_favorited_at
     ON favorite_playlists (favorited_at DESC);
+
+-- 创建音乐源表；保存用户导入的自定义源脚本及其管理状态。
+CREATE TABLE IF NOT EXISTS music_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    homepage TEXT NOT NULL DEFAULT '',
+    -- 导入来源，仅允许 url 或 file。
+    origin TEXT NOT NULL CHECK (origin IN ('url', 'file')),
+    -- URL 导入时保存最终地址；本地导入时该列为 NULL。
+    source_url TEXT,
+    -- 本地导入时保存原始文件名；URL 导入时该列为 NULL。
+    file_name TEXT,
+    -- 自定义源脚本原文，消费逻辑不在当前存储层处理。
+    script TEXT NOT NULL,
+    -- 脚本 UTF-8 字节数，避免列表查询时重复读取大字段。
+    script_bytes INTEGER NOT NULL,
+    -- 是否参与后续音乐源选择；当前仅管理状态。
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    -- 用户排序优先级，数值越小越靠前。
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK (
+        (origin = 'url' AND source_url IS NOT NULL AND file_name IS NULL)
+        OR
+        (origin = 'file' AND source_url IS NULL AND file_name IS NOT NULL)
+    )
+);
+
+-- 列表始终按用户排序读取，组合索引同时为顺序调整后的稳定结果提供支持。
+CREATE INDEX IF NOT EXISTS idx_music_sources_order
+    ON music_sources (sort_order ASC, id ASC);

@@ -2,10 +2,12 @@ mod database;
 mod error;
 mod file_store;
 pub mod models;
+mod music_source;
 
 use database::Database;
 use error::StorageError;
 use file_store::FileStore;
+use music_source::{prepare_local_import, prepare_update, prepare_url_import};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
@@ -101,5 +103,86 @@ pub mod command {
         storage: State<'_, AppStorage>,
     ) -> Result<bool, String> {
         storage.files().delete(&namespace, &key).map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn list_music_sources(storage: State<'_, AppStorage>) -> Result<Vec<MusicSource>, String> {
+        storage.database().list_music_sources().map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn import_music_source_from_file(
+        request: ImportMusicSourceFileRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<MusicSource, String> {
+        let prepared = prepare_local_import(request.content, request.file_name).map_err(error)?;
+        storage
+            .database()
+            .insert_music_source(prepared)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub async fn import_music_source_from_url(
+        request: ImportMusicSourceUrlRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<MusicSource, String> {
+        let prepared = prepare_url_import(request.url).await.map_err(error)?;
+        storage
+            .database()
+            .insert_music_source(prepared)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn update_music_source(
+        request: UpdateMusicSourceRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<MusicSource, String> {
+        let metadata = prepare_update(
+            &request.name,
+            &request.description,
+            &request.author,
+            &request.version,
+            &request.homepage,
+        )
+        .map_err(error)?;
+        storage
+            .database()
+            .update_music_source(request.id, metadata)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn set_music_source_enabled(
+        request: SetMusicSourceEnabledRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<MusicSource, String> {
+        storage
+            .database()
+            .set_music_source_enabled(request.id, request.enabled)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn delete_music_source(
+        request: DeleteMusicSourceRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<(), String> {
+        storage
+            .database()
+            .delete_music_source(request.id)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn reorder_music_sources(
+        request: ReorderMusicSourcesRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<Vec<MusicSource>, String> {
+        storage
+            .database()
+            .reorder_music_sources(request.ids)
+            .map_err(error)
     }
 }

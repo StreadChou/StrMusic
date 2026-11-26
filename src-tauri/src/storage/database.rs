@@ -1,7 +1,12 @@
-use super::{error::StorageError, models::*};
-use rusqlite::{Connection, params};
+use super::{
+    error::StorageError,
+    models::*,
+    music_source::{PreparedMusicSource, ScriptMetadata},
+};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     path::Path,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -66,6 +71,123 @@ impl Database {
             params![provider_id, remote_id],
         )?;
         Ok(())
+    }
+
+    pub fn list_music_sources(&self) -> Result<Vec<MusicSource>, StorageError> {
+        let connection = self.connection()?;
+        list_music_sources_with_connection(&connection)
+    }
+
+    pub(super) fn insert_music_source(
+        &self,
+        source: PreparedMusicSource,
+    ) -> Result<MusicSource, StorageError> {
+        let connection = self.connection()?;
+        let duplicate: Option<String> = connection
+            .query_row(
+                "SELECT name FROM music_sources WHERE script = ?1 LIMIT 1",
+                [&source.script],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(name) = duplicate {
+            return Err(StorageError::InvalidInput(format!(
+                "相同脚本的音乐源「{name}」已存在"
+            )));
+        }
+        let next_order: i64 = connection.query_row(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM music_sources",
+            [],
+            |row| row.get(0),
+        )?;
+        let now = unix_now();
+        connection.execute(
+            "INSERT INTO music_sources (name, description, author, version, homepage, origin, source_url, file_name, script, script_bytes, enabled, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?12)",
+            params![
+                source.name,
+                source.description,
+                source.author,
+                source.version,
+                source.homepage,
+                source.origin.as_str(),
+                source.source_url,
+                source.file_name,
+                source.script,
+                source.script_bytes() as i64,
+                next_order,
+                now,
+            ],
+        )?;
+        let id = connection.last_insert_rowid();
+        music_source_by_id(&connection, id)
+    }
+
+    pub(super) fn update_music_source(
+        &self,
+        id: i64,
+        metadata: ScriptMetadata,
+    ) -> Result<MusicSource, StorageError> {
+        let connection = self.connection()?;
+        ensure_music_source_exists(&connection, id)?;
+        connection.execute(
+            "UPDATE music_sources SET name = ?1, description = ?2, author = ?3, version = ?4, homepage = ?5, updated_at = ?6 WHERE id = ?7",
+            params![
+                metadata.name,
+                metadata.description,
+                metadata.author,
+                metadata.version,
+                metadata.homepage,
+                unix_now(),
+                id,
+            ],
+        )?;
+        music_source_by_id(&connection, id)
+    }
+
+    pub fn set_music_source_enabled(
+        &self,
+        id: i64,
+        enabled: bool,
+    ) -> Result<MusicSource, StorageError> {
+        let connection = self.connection()?;
+        ensure_music_source_exists(&connection, id)?;
+        connection.execute(
+            "UPDATE music_sources SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+            params![if enabled { 1_i64 } else { 0 }, unix_now(), id],
+        )?;
+        music_source_by_id(&connection, id)
+    }
+
+    pub fn delete_music_source(&self, id: i64) -> Result<(), StorageError> {
+        let connection = self.connection()?;
+        let changed = connection.execute("DELETE FROM music_sources WHERE id = ?1", [id])?;
+        if changed == 0 {
+            return Err(StorageError::InvalidInput("音乐源不存在".to_owned()));
+        }
+        Ok(())
+    }
+
+    pub fn reorder_music_sources(&self, ids: Vec<i64>) -> Result<Vec<MusicSource>, StorageError> {
+        let connection = self.connection()?;
+        let existing = list_music_source_ids(&connection)?;
+        let requested = ids.iter().copied().collect::<BTreeSet<_>>();
+        if ids.len() != requested.len()
+            || requested.len() != existing.len()
+            || !existing.iter().all(|id| requested.contains(id))
+        {
+            return Err(StorageError::InvalidInput(
+                "音乐源排序列表与当前数据不一致，请刷新后重试".to_owned(),
+            ));
+        }
+        let transaction = connection.unchecked_transaction()?;
+        for (index, id) in ids.into_iter().enumerate() {
+            transaction.execute(
+                "UPDATE music_sources SET sort_order = ?1 WHERE id = ?2",
+                params![index as i64, id],
+            )?;
+        }
+        transaction.commit()?;
+        list_music_sources_with_connection(&connection)
     }
 
     fn connection(&self) -> Result<std::sync::MutexGuard<'_, Connection>, StorageError> {
@@ -153,6 +275,88 @@ fn favorite_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FavoritePlayli
     })
 }
 
+const MUSIC_SOURCE_COLUMNS: &str = "id, name, description, author, version, homepage, origin, source_url, file_name, script_bytes, enabled, sort_order, created_at, updated_at";
+
+fn list_music_sources_with_connection(
+    connection: &Connection,
+) -> Result<Vec<MusicSource>, StorageError> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {MUSIC_SOURCE_COLUMNS} FROM music_sources ORDER BY sort_order ASC, id ASC"
+    ))?;
+    let rows = statement.query_map([], music_source_from_row)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
+}
+
+fn list_music_source_ids(connection: &Connection) -> Result<Vec<i64>, StorageError> {
+    let mut statement =
+        connection.prepare("SELECT id FROM music_sources ORDER BY sort_order ASC, id ASC")?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
+}
+
+fn ensure_music_source_exists(connection: &Connection, id: i64) -> Result<(), StorageError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM music_sources WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(StorageError::InvalidInput("音乐源不存在".to_owned()));
+    }
+    Ok(())
+}
+
+fn music_source_by_id(connection: &Connection, id: i64) -> Result<MusicSource, StorageError> {
+    connection
+        .query_row(
+            &format!("SELECT {MUSIC_SOURCE_COLUMNS} FROM music_sources WHERE id = ?1"),
+            [id],
+            music_source_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| StorageError::InvalidInput("音乐源不存在".to_owned()))
+}
+
+fn music_source_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MusicSource> {
+    let origin = row.get::<_, String>(6)?;
+    let origin = match origin.as_str() {
+        "url" => MusicSourceOrigin::Url,
+        "file" => MusicSourceOrigin::File,
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Text,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "未知的音乐源导入来源").into(),
+            ));
+        }
+    };
+    let script_bytes = u64::try_from(row.get::<_, i64>(9)?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            9,
+            rusqlite::types::Type::Integer,
+            Box::new(error),
+        )
+    })?;
+    Ok(MusicSource {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        description: row.get(2)?,
+        author: row.get(3)?,
+        version: row.get(4)?,
+        homepage: row.get(5)?,
+        origin,
+        source_url: row.get(7)?,
+        file_name: row.get(8)?,
+        script_bytes,
+        enabled: row.get::<_, i64>(10)? != 0,
+        sort_order: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +394,96 @@ mod tests {
             })
             .expect("remove");
         assert!(database.list_favorites().expect("list").is_empty());
+        drop(database);
+        std::fs::remove_file(&path).expect("cleanup database");
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn manages_music_source_lifecycle_and_order() {
+        let path = std::env::temp_dir().join(format!(
+            "strmusic-music-sources-{}-{}.db",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        let database = Database::open(&path).expect("database");
+        let first = database
+            .insert_music_source(
+                super::super::music_source::prepare_local_import(
+                    "/*\n * @name 源 A\n * @description 第一个源\n * @author A\n */\nconsole.log('a');"
+                        .to_owned(),
+                    "a.js".to_owned(),
+                )
+                .expect("prepare first"),
+            )
+            .expect("insert first");
+        let second = database
+            .insert_music_source(
+                super::super::music_source::prepare_local_import(
+                    "/*\n * @name 源 B\n */\nconsole.log('b');".to_owned(),
+                    "b.js".to_owned(),
+                )
+                .expect("prepare second"),
+            )
+            .expect("insert second");
+        assert_eq!(
+            database
+                .list_music_sources()
+                .expect("list")
+                .iter()
+                .map(|source| source.id)
+                .collect::<Vec<_>>(),
+            vec![first.id, second.id]
+        );
+        assert!(
+            database
+                .insert_music_source(
+                    super::super::music_source::prepare_local_import(
+                        "/*\n * @name 源 A\n * @description 第一个源\n * @author A\n */\nconsole.log('a');"
+                            .to_owned(),
+                        "a.js".to_owned(),
+                    )
+                    .expect("prepare duplicate"),
+                )
+                .is_err()
+        );
+        let updated = database
+            .update_music_source(
+                first.id,
+                super::super::music_source::prepare_update(
+                    "源 A（更新）",
+                    "更新描述",
+                    "Alice",
+                    "2.0.0",
+                    "https://example.com",
+                )
+                .expect("prepare update"),
+            )
+            .expect("update");
+        assert_eq!(updated.name, "源 A（更新）");
+        assert_eq!(updated.version, "2.0.0");
+        assert!(updated.enabled);
+        let disabled = database
+            .set_music_source_enabled(first.id, false)
+            .expect("disable");
+        assert!(!disabled.enabled);
+        assert_eq!(
+            database
+                .reorder_music_sources(vec![second.id, first.id])
+                .expect("reorder")
+                .iter()
+                .map(|source| source.id)
+                .collect::<Vec<_>>(),
+            vec![second.id, first.id]
+        );
+        database
+            .delete_music_source(second.id)
+            .expect("delete second");
+        assert_eq!(database.list_music_sources().expect("list").len(), 1);
         drop(database);
         std::fs::remove_file(&path).expect("cleanup database");
         let _ = std::fs::remove_file(path.with_extension("db-wal"));

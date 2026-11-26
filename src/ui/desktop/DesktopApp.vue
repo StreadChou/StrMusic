@@ -12,6 +12,7 @@ import HomePage from "./pages/HomePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
 import PlaylistPage from "./pages/PlaylistPage.vue";
 import PlaylistHubPage from "./pages/PlaylistHubPage.vue";
+import MusicSourcesPage from "./pages/MusicSourcesPage.vue";
 
 const player = usePlayerStore();
 const { visibleFavorites } = useFavoritePlaylists();
@@ -149,6 +150,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
         />
         <HomePage v-if="activeNav === 'home'" />
         <PlaylistHubPage v-show="activeNav === 'playlists'" @open-playlist="openPlaylist" />
+        <MusicSourcesPage v-if="activeNav === 'music-sources'" />
         <SearchPage
           v-if="(activeNav === 'search' || playlist) && searchRoute.query"
           v-show="activeNav === 'search'"
@@ -160,7 +162,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
         />
         <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" />
         <main v-else-if="activeNav === 'search' && !searchRoute.query" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
-        <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'playlists'" class="empty-content-center" aria-label="内容区域">
+        <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'playlists' && activeNav !== 'music-sources'" class="empty-content-center" aria-label="内容区域">
           {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
         </main>
       </q-page>

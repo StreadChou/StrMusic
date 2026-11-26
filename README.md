@@ -2,7 +2,7 @@
 
 StrMusic 是一个本地优先的音乐播放器，目标是使用同一套界面运行在桌面端（macOS、Windows、Linux）与移动端（Android、iOS）。
 
-项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索、歌单广场和搜索结果分页。本地音乐扫描、播放引擎、播放队列与数据持久化将在后续实现。
+项目目前处于初始化阶段，已完成应用骨架、音乐平台搜索、歌单广场、搜索结果分页和自定义音乐源配置管理。本地音乐扫描、播放引擎、播放队列与音乐源运行消费将在后续实现。
 
 ## 技术栈
 
@@ -93,6 +93,24 @@ public/                   静态资源与 favicon
 - 歌曲列表展示标题（封面、歌名和专辑摘要）、歌手、专辑、喜欢占位和时长，并支持独立滚动和分页
 - 底部播放控制栏
 - `#/playlists` 歌单广场：可切换酷我、酷狗、网易云、QQ 音乐和咪咕，按平台提供的排序、热门标签和分类筛选歌单；点击卡片进入已有的歌单详情页
+- 侧栏「排行榜」下方的「音乐源」页：导入、查看、编辑、启用/停用、排序和删除 LX Music 格式的自定义源配置；支持从 URL 和本地 `.js` 文件导入
+
+## 音乐源配置
+
+音乐源页面只负责配置管理，当前不会执行导入的脚本，也不会改变搜索、歌单或播放流程。导入文件需要包含 LX Music 自定义源格式的头部信息注释，例如：
+
+```js
+/*!
+ * @name 示例音乐源
+ * @description 示例描述
+ * @author Alice
+ * @version 1.0.0
+ */
+```
+
+URL 导入由 Rust 后端下载，仅接受不含账号信息的 HTTP/HTTPS 地址，拒绝本机、私有网络和 IPv4 映射私网地址；脚本上限 9 MB，最多跟随 3 次重定向，并要求 UTF-8 编码。本地文件由用户通过文件选择器显式选取，WebView 只读取所选内容，Rust 侧再解析并写入 SQLite。相同脚本不能重复导入。
+
+后端命令位于 `src-tauri/src/storage/mod.rs`，脚本校验和远程下载位于 `src-tauri/src/storage/music_source.rs`。脚本原文存入数据库但不会返回列表接口；列表只暴露元数据、来源引用和脚本大小。
 
 ## 搜索架构
 
@@ -130,7 +148,8 @@ Rust 侧在 `src-tauri/src/MusicSourceAdapter/` 下组织对外命令、中转�
 Rust 侧使用 SQLite（`rusqlite` bundled）保存用户数据，并通过 `schema_migrations` 执行版本化迁移。当前数据表包括：
 
 - `favorite_playlists`：收藏的外部歌单快照
+- `music_sources`：用户导入的自定义音乐源脚本、来源信息、启用状态和排序
 
-当前只实现收藏外部歌单。文件类数据通过 `write_user_file` / `read_user_file` / `delete_user_file` 命令保存到 `<app-data>/files/`，文件名和目录名会进行路径穿越校验，并采用临时文件替换避免部分写入。封面和音频不直接写入 SQLite；数据库只保存外部引用或元数据快照。
+收藏歌单和音乐源配置都写入 SQLite。文件类数据通过 `write_user_file` / `read_user_file` / `delete_user_file` 命令保存到 `<app-data>/files/`，文件名和目录名会进行路径穿越校验，并采用临时文件替换避免部分写入。封面和音频不直接写入 SQLite；数据库只保存外部引用、元数据快照或用户导入的音乐源脚本。
 
 前端通过 Tauri 命令访问本地数据，命令入口位于 `src-tauri/src/storage/mod.rs`，数据库 Repository 位于 `src-tauri/src/storage/database.rs`。数据库写操作使用事务，SQLite 开启外键、WAL 和 5 秒 busy timeout。

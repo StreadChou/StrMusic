@@ -10,6 +10,13 @@ fn main() {
         "write_user_file",
         "read_user_file",
         "delete_user_file",
+        "list_music_sources",
+        "import_music_source_from_file",
+        "import_music_source_from_url",
+        "update_music_source",
+        "set_music_source_enabled",
+        "delete_music_source",
+        "reorder_music_sources",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(commands);
     if let Err(error) = tauri_build::try_build(attributes) {

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities, music source commands, and local user data storage for the StrMusic main window",
+  "description": "Core capabilities, online media commands, custom music source management, and local user data storage for the StrMusic main window",
   "windows": [
     "main"
   ],
@@ -16,6 +16,13 @@
     "allow-remove-favorite-playlist",
     "allow-write-user-file",
     "allow-read-user-file",
-    "allow-delete-user-file"
+    "allow-delete-user-file",
+    "allow-list-music-sources",
+    "allow-import-music-source-from-file",
+    "allow-import-music-source-from-url",
+    "allow-update-music-source",
+    "allow-set-music-source-enabled",
+    "allow-delete-music-source",
+    "allow-reorder-music-sources"
   ]
 }
