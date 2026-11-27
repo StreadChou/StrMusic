@@ -42,7 +42,11 @@ export function useDesktopWindow() {
       }
     } catch (error) {
       console.error("窗口操作失败", error);
-      window.Quasar.Notify.create({ message: "窗口操作未完成，请重试。", type: "negative" });
+      window.Quasar.Notify.create({
+        message: "窗口操作未完成，请重试。",
+        type: "negative",
+        icon: false,
+      });
     }
   }
 

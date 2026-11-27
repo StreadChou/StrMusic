@@ -7,7 +7,7 @@ use super::{
         RankingTrackListRequest, RankingTrackPage, RankingTracksRequest, SearchRequest,
         SearchResponse, SourceId,
     },
-    playlist::{self, TrackPage},
+    playlist::{self, PlaylistTrackList, TrackPage},
     ranking,
     service::SearchService,
 };
@@ -69,6 +69,15 @@ impl MusicSourceGateway {
         let source_id = SourceId::parse(source.as_str())
             .ok_or_else(|| SearchError::UnsupportedSource(source.clone()).to_string())?;
         playlist::load_playlist_tracks(source_id, id, page).await
+    }
+
+    pub async fn load_all_playlist_tracks(
+        source: String,
+        id: String,
+    ) -> Result<PlaylistTrackList, String> {
+        let source_id = SourceId::parse(source.as_str())
+            .ok_or_else(|| SearchError::UnsupportedSource(source.clone()).to_string())?;
+        playlist::load_all_playlist_tracks(source_id, id).await
     }
 
     pub async fn load_search_cover(cover: super::models::CoverRef) -> Option<String> {

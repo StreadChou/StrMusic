@@ -5,7 +5,7 @@ use super::{
         RankingTrackList, RankingTrackListRequest, RankingTrackPage, RankingTracksRequest,
         SearchRequest, SearchResponse,
     },
-    playlist::TrackPage,
+    playlist::{PlaylistTrackList, TrackPage},
 };
 
 #[tauri::command]
@@ -31,6 +31,14 @@ pub async fn load_playlist_tracks(
     page: u32,
 ) -> Result<TrackPage, String> {
     MusicSourceGateway::load_playlist_tracks(source, id, page).await
+}
+
+#[tauri::command]
+pub async fn load_all_playlist_tracks(
+    source: String,
+    id: String,
+) -> Result<PlaylistTrackList, String> {
+    MusicSourceGateway::load_all_playlist_tracks(source, id).await
 }
 
 #[tauri::command]

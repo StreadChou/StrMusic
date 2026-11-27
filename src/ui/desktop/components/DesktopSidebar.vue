@@ -1,17 +1,27 @@
 <script setup>
 import DesktopIcon from "./DesktopIcon.vue";
 import SearchCover from "./SearchCover.vue";
+import UserPlaylistCover from "./UserPlaylistCover.vue";
 
 const appLogo = `${import.meta.env.BASE_URL}logo.png`;
 
 defineProps({
   activeId: { type: String, required: true },
   items: { type: Array, required: true },
+  likedPlaylist: { type: Object, default: null },
+  userPlaylists: { type: Array, default: () => [] },
   favoritePlaylists: { type: Array, default: () => [] },
   native: Boolean,
   maximized: Boolean,
 });
-const emit = defineEmits(["select", "open-playlist", "window-action"]);
+const emit = defineEmits([
+  "select",
+  "open-playlist",
+  "open-liked",
+  "open-user-playlist",
+  "create-user-playlist",
+  "window-action",
+]);
 </script>
 
 <template>
@@ -34,8 +44,22 @@ const emit = defineEmits(["select", "open-playlist", "window-action"]);
     <div class="sidebar-divider"></div>
     <div class="sidebar-playlist-scroll">
       <section class="sidebar-playlist-section" aria-label="我的歌单">
-        <div class="sidebar-playlists"><span>我的歌单</span><button type="button" aria-label="新建歌单">＋</button></div>
-        <p class="sidebar-playlist-empty">还没有创建歌单</p>
+        <div class="sidebar-playlists"><span>我的歌单</span><button type="button" aria-label="新建歌单" title="新建歌单" @click="emit('create-user-playlist')">＋</button></div>
+        <button v-if="likedPlaylist" type="button" class="sidebar-favorite-item sidebar-liked-item" title="我喜欢的音乐" @click="emit('open-liked')">
+          <UserPlaylistCover :playlist="likedPlaylist" />
+          <span class="sidebar-favorite-text">
+            <strong>我喜欢的音乐</strong>
+            <small>{{ likedPlaylist.trackCount || 0 }} 首歌曲</small>
+          </span>
+        </button>
+        <button v-for="playlist in userPlaylists" :key="playlist.id" type="button" class="sidebar-favorite-item" :title="playlist.title" @click="emit('open-user-playlist', playlist)">
+          <UserPlaylistCover :playlist="playlist" />
+          <span class="sidebar-favorite-text">
+            <strong>{{ playlist.title }}</strong>
+            <small>{{ playlist.trackCount || 0 }} 首歌曲</small>
+          </span>
+        </button>
+        <p v-if="!userPlaylists.length" class="sidebar-playlist-empty sidebar-local-playlist-empty">还没有自建歌单</p>
       </section>
       <section class="sidebar-playlist-section sidebar-favorite-section" aria-label="收藏的歌单">
         <div class="sidebar-playlists"><span>收藏的歌单</span><button type="button" disabled aria-label="查看全部收藏歌单" title="全部功能暂未实现">全部</button></div>

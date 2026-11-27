@@ -1,18 +1,25 @@
 <script setup>
 import { computed, ref } from "vue";
 import { useFavoritePlaylists } from "../../../logic/favoritePlaylistStore";
+import { loadAllPlaylistTracks } from "../../../logic/playlistService";
+import { loadSearchCover } from "../../../logic/searchService";
 import { usePlaylistTracks } from "../../../logic/usePlaylistTracks";
 import { usePlayerStore } from "../../../logic/playerStore";
+import { useUserLibrary } from "../../../logic/userLibraryStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import TrackTable from "../components/TrackTable.vue";
 
 const props = defineProps({ playlist: { type: Object, required: true }, image: { type: String, default: null } });
+const emit = defineEmits(["open-user-playlist"]);
 const { tracks, loading, error, nextPage, load } = usePlaylistTracks(props.playlist.source, props.playlist.id);
 const player = usePlayerStore();
+const library = useUserLibrary();
 const { isFavoritePlaylist, toggleFavoritePlaylist } = useFavoritePlaylists();
 const favorite = computed(() => isFavoritePlaylist(props.playlist));
 const favoriteLoading = ref(false);
 const favoriteError = ref("");
+const forkLoading = ref(false);
+const forkError = ref("");
 function toTrack(track) {
   return { ...track, source: props.playlist.source, source_name: props.playlist.source_name };
 }
@@ -31,6 +38,83 @@ async function toggleFavorite() {
     favoriteLoading.value = false;
   }
 }
+
+async function toSquareJpegCover(source) {
+  if (!source) return null;
+  const image = new Image();
+  image.src = source;
+  try {
+    await image.decode();
+  } catch {
+    return null;
+  }
+  if (!image.naturalWidth || !image.naturalHeight) return null;
+  const canvas = document.createElement("canvas");
+  const outputSize = 512;
+  canvas.width = outputSize;
+  canvas.height = outputSize;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const scale = Math.max(outputSize / image.naturalWidth, outputSize / image.naturalHeight);
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  context.fillStyle = "#171820";
+  context.fillRect(0, 0, outputSize, outputSize);
+  context.drawImage(image, (outputSize - width) / 2, (outputSize - height) / 2, width, height);
+  try {
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveForkCover(allTracks) {
+  let coverData = props.image;
+  if (!coverData && props.playlist.cover) {
+    coverData = await loadSearchCover(props.playlist.cover);
+  }
+  let normalized = await toSquareJpegCover(coverData);
+  if (normalized) return normalized;
+  const firstCoverTrack = allTracks.find((track) => track.cover);
+  if (!firstCoverTrack) return null;
+  coverData = await loadSearchCover(firstCoverTrack.cover);
+  normalized = await toSquareJpegCover(coverData);
+  return normalized;
+}
+
+async function forkPlaylist() {
+  if (forkLoading.value) return;
+  forkLoading.value = true;
+  forkError.value = "";
+  try {
+    const result = await loadAllPlaylistTracks(props.playlist.source, String(props.playlist.id));
+    const allTracks = (result.tracks || []).map((track) => ({
+      ...track,
+      source: props.playlist.source,
+      source_name: props.playlist.source_name,
+    }));
+    const coverData = await resolveForkCover(allTracks);
+    const detail = await library.forkPlaylist({
+      title: props.playlist.title,
+      description: props.playlist.description || "",
+      coverData,
+      tracks: allTracks,
+    });
+    window.Quasar?.Notify?.create({
+      message: "已 Fork 到我的歌单",
+      type: "positive",
+      icon: false,
+      position: "top-right",
+      timeout: 2400,
+      progress: true,
+    });
+    emit("open-user-playlist", detail.playlist);
+  } catch (cause) {
+    forkError.value = String(cause?.message || cause || "Fork 歌单失败");
+  } finally {
+    forkLoading.value = false;
+  }
+}
 </script>
 
 <template>
@@ -45,8 +129,10 @@ async function toggleFavorite() {
         <div class="hero-actions">
           <button type="button" :disabled="!tracks.length" title="将歌单加入播放列表并从第一首开始" @click="playAll"><DesktopIcon name="play" />播放全部</button>
           <button type="button" :aria-pressed="favorite" :disabled="favoriteLoading" :title="favorite ? '取消收藏' : '收藏歌单'" @click="toggleFavorite"><DesktopIcon name="heart" />{{ favorite ? '已收藏' : '收藏' }}</button>
+          <button type="button" class="fork" :disabled="forkLoading" title="复制整张歌单到我的歌单" @click="forkPlaylist"><DesktopIcon name="playlist" />{{ forkLoading ? '正在 Fork…' : 'Fork' }}</button>
         </div>
         <p v-if="favoriteError" class="favorite-error" role="alert">{{ favoriteError }}</p>
+        <p v-if="forkError" class="favorite-error" role="alert">{{ forkError }}</p>
       </div>
     </header>
     <TrackTable v-if="tracks.length" class="playlist-track-table" :rows="tracks" :source="playlist.source" :source-name="playlist.source_name" aria-label="歌单曲目" />
@@ -76,6 +162,8 @@ async function toggleFavorite() {
 .hero-actions button:first-child { background: var(--red); border-color: transparent; }
 .hero-actions .desktop-icon { width: 15px; height: 15px; }
 .hero-actions button[aria-pressed="true"] { border-color: rgba(250, 59, 85, .65); background: rgba(250, 59, 85, .16); color: #ffdce2; }
+.hero-actions button.fork { border-color: rgba(255, 255, 255, .18); }
+.hero-actions button.fork:hover:not(:disabled) { border-color: rgba(250, 59, 85, .5); background: rgba(250, 59, 85, .12); }
 .favorite-error { margin: 8px 0 0; color: #ff9aa8; font-size: 11px; }
 .playlist-track-table { flex: 1; }
 .track-status { min-height: 30px; flex-shrink: 0; padding: 12px 0 0; color: #bfbfc6; text-align: center; font-size: 12px; }

@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { usePlayerStore } from "../../../logic/playerStore";
+import { useUserLibrary } from "../../../logic/userLibraryStore";
 import DesktopIcon from "./DesktopIcon.vue";
 import PlayingWave from "./PlayingWave.vue";
 import SearchCover from "./SearchCover.vue";
@@ -15,10 +16,14 @@ const props = defineProps({
   sequenceStart: { type: Number, default: 1 },
   indexMode: { type: String, default: "sequence", validator: (value) => ["sequence", "rank"].includes(value) },
   emphasizeTop: { type: Number, default: 0 },
+  likeEnabled: { type: Boolean, default: true },
 });
 const emit = defineEmits(["virtual-scroll"]);
 const player = usePlayerStore();
+const library = useUserLibrary();
 const scrollArea = ref(null);
+const likeError = ref("");
+let likeErrorTimer = 0;
 const rowCount = computed(() => Math.max(Number(props.total) || 0, props.rows.length));
 
 function trackWithSource(track) {
@@ -37,6 +42,29 @@ function isCurrentTrack(track) {
 
 function playTrack(track) {
   player.play(trackWithSource(track));
+}
+
+function isLiked(track) {
+  return library.isTrackLiked(trackWithSource(track));
+}
+
+function isLikePending(track) {
+  return library.isLikePending(trackWithSource(track));
+}
+
+async function toggleLike(track) {
+  if (!props.likeEnabled) return;
+  const playable = trackWithSource(track);
+  likeError.value = "";
+  window.clearTimeout(likeErrorTimer);
+  try {
+    await library.toggleTrackLike(playable);
+  } catch (cause) {
+    likeError.value = String(cause?.message || cause || "喜欢操作失败");
+    likeErrorTimer = window.setTimeout(() => {
+      likeError.value = "";
+    }, 4200);
+  }
 }
 
 function indexLabel(track, index) {
@@ -64,10 +92,13 @@ function formatDuration(seconds) {
 function rowsForRange(from, size) {
   return Array.from({ length: size }, (_, offset) => props.rows[from + offset] || null);
 }
+
+onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
 </script>
 
 <template>
   <div class="track-table">
+    <p v-if="likeError" class="track-table-error" role="alert">{{ likeError }}</p>
     <div
       ref="scrollArea"
       class="track-table-scroll"
@@ -97,7 +128,7 @@ function rowsForRange(from, size) {
               <th scope="col" class="track-title-column">标题</th>
               <th scope="col" class="track-artist-column">歌手</th>
               <th scope="col" class="track-album-column">专辑</th>
-              <th scope="col" class="track-like-column" title="喜欢功能暂未开放">喜欢</th>
+              <th scope="col" class="track-like-column">喜欢</th>
               <th scope="col" class="track-duration-column">时长</th>
             </tr>
           </thead>
@@ -128,8 +159,20 @@ function rowsForRange(from, size) {
             </td>
             <td class="track-artist-cell" :title="track.artist">{{ track.artist || "未知歌手" }}</td>
             <td class="track-album-cell" :title="track.album">{{ track.album || "未知专辑" }}</td>
-            <td class="track-like-cell" title="喜欢功能暂未开放">
-              <DesktopIcon name="heart" />
+            <td class="track-like-cell">
+              <button
+                v-if="likeEnabled"
+                type="button"
+                class="track-like-button"
+                :class="{ 'is-liked': isLiked(track) }"
+                :aria-label="isLiked(track) ? `从我喜欢的音乐移除 ${track.title}` : `将 ${track.title} 加入我喜欢的音乐`"
+                :aria-pressed="isLiked(track)"
+                :disabled="isLikePending(track)"
+                :title="isLiked(track) ? '取消喜欢' : '喜欢'"
+                @click.stop="toggleLike(track)"
+              >
+                <DesktopIcon name="heart" />
+              </button>
             </td>
             <td class="track-duration-cell">{{ formatDuration(track.duration_seconds) }}</td>
           </tr>
@@ -158,11 +201,28 @@ function rowsForRange(from, size) {
 <style scoped>
 .track-table {
   container-type: inline-size;
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
   flex: 1;
   flex-direction: column;
+}
+.track-table-error {
+  position: absolute;
+  z-index: 4;
+  top: 46px;
+  right: 12px;
+  max-width: min(420px, calc(100% - 24px));
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid rgba(250, 59, 85, .34);
+  border-radius: 6px;
+  background: rgba(43, 20, 27, .95);
+  color: #ffb5bf;
+  font-size: 11px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
 }
 .track-table-scroll {
   min-width: 0;
@@ -311,12 +371,42 @@ function rowsForRange(from, size) {
 .track-table :deep(.track-like-cell) {
   text-align: center;
 }
-.track-table :deep(.track-like-cell .desktop-icon) {
+.track-table :deep(.track-like-button) {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.track-table :deep(.track-like-button:hover:not(:disabled)) {
+  background: rgba(250, 59, 85, .12);
+  color: #ff93a3;
+}
+.track-table :deep(.track-like-button:focus-visible) {
+  outline: 2px solid rgba(250, 59, 85, .65);
+  outline-offset: 1px;
+}
+.track-table :deep(.track-like-button:disabled) {
+  cursor: wait;
+  opacity: .45;
+}
+.track-table :deep(.track-like-button .desktop-icon) {
   width: 17px;
   height: 17px;
-  margin: 0 auto;
-  color: var(--muted);
+  color: currentColor;
   stroke-width: 1.6;
+}
+.track-table :deep(.track-like-button.is-liked) {
+  color: var(--red);
+}
+.track-table :deep(.track-like-button.is-liked .desktop-icon) {
+  fill: currentColor;
 }
 .track-table :deep(.track-duration-cell) {
   color: var(--muted);

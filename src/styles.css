@@ -63,7 +63,10 @@ button, input { font: inherit; }
 .sidebar-favorite-item { display: flex; width: 100%; min-width: 0; align-items: center; gap: 9px; padding: 6px 13px; border: 0; border-radius: 6px; background: transparent; color: #bdbdc5; text-align: left; cursor: pointer; }
 .sidebar-favorite-item:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
 .sidebar-favorite-item .song-cover { width: 30px; height: 30px; flex-basis: 30px; border-radius: 5px; }
+.sidebar-favorite-item .user-playlist-cover { width: 30px; height: 30px; flex-basis: 30px; border-radius: 5px; }
 .sidebar-favorite-item .desktop-icon { width: 14px; height: 14px; }
+.sidebar-liked-item .user-playlist-cover-mask { color: #ff8fa0; }
+.sidebar-local-playlist-empty { padding-top: 3px; padding-bottom: 2px; }
 .sidebar-favorite-text { display: grid; min-width: 0; gap: 3px; }
 .sidebar-favorite-text strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: inherit; font-size: 11px; font-weight: 550; line-height: 1.35; overflow-wrap: anywhere; }
 .sidebar-favorite-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
