@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities, online media commands, custom music source management, app settings, and local user data storage for the StrMusic main window",
+  "description": "Core capabilities, online media commands, custom music source management, the LX Music source repository link, app settings, and local user data storage for the StrMusic main window",
   "windows": [
     "main"
   ],
@@ -38,6 +38,14 @@
     "allow-set-music-source-enabled",
     "allow-delete-music-source",
     "allow-reorder-music-sources",
-    "allow-resolve-music-url"
+    "allow-resolve-music-url",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://github.com/pdone/lx-music-source"
+        }
+      ]
+    }
   ]
 }

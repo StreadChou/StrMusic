@@ -1,5 +1,9 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
+import {
+  musicSourceRepositoryUrl,
+  openMusicSourceRepository,
+} from "../../../logic/musicSourceService";
 import { useMusicSources } from "../../../logic/musicSourceStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import MusicSourceEditDialog from "../components/MusicSourceEditDialog.vue";
@@ -50,6 +54,15 @@ onMounted(() => {
 
 function retryLoad() {
   void loadMusicSources({ force: true }).catch(() => {});
+}
+
+async function openRepository(event) {
+  event.preventDefault();
+  try {
+    await openMusicSourceRepository();
+  } catch (cause) {
+    notify(messageOf(cause, "无法打开默认浏览器"), "negative");
+  }
 }
 
 function openImportDialog() {
@@ -166,10 +179,21 @@ function formatDate(seconds) {
 <template>
   <main class="music-sources-page" aria-label="音乐源设置">
     <header class="sources-heading">
-      <div>
+      <div class="sources-heading-copy">
         <span class="sources-kicker">SETTINGS / SOURCES</span>
-        <h1>音乐源设置</h1>
-        <p>启用后的 LX Music 音乐源会按排序依次尝试解析播放地址；脚本在隔离运行窗口中执行，不获得主窗口或本地文件访问权限。</p>
+        <div class="sources-title-line">
+          <h1>音乐源设置</h1>
+          <p class="sources-discovery-copy">
+            找不到音乐源？去
+            <a
+              :href="musicSourceRepositoryUrl"
+              rel="noreferrer"
+              title="在默认浏览器中打开"
+              @click="openRepository"
+            >GitHub</a>
+            上看看。
+          </p>
+        </div>
       </div>
       <div class="sources-heading-actions">
         <button type="button" class="primary" :disabled="!desktopAvailable || mutating" @click="openImportDialog">
@@ -302,15 +326,57 @@ function formatDate(seconds) {
   align-items: flex-end;
   justify-content: space-between;
   gap: 26px;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
 }
-.sources-kicker { color: var(--red); font-family: "SFMono-Regular", monospace; font-size: 9px; letter-spacing: .16em; }
-.sources-heading h1 { margin: 7px 0 8px; font-size: clamp(26px, 3vw, 38px); font-weight: 650; letter-spacing: -.045em; }
-.sources-heading p { max-width: 660px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.sources-heading-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+.sources-kicker {
+  color: #8c8c98;
+  font-family: "SFMono-Regular", "Cascadia Code", monospace;
+  font-size: 9px;
+  letter-spacing: .18em;
+}
+.sources-title-line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.sources-title-line h1 {
+  margin: 0;
+  font-size: clamp(23px, 3vw, 31px);
+  font-weight: 660;
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+.sources-discovery-copy {
+  display: block;
+  min-width: 0;
+  max-width: 660px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.sources-discovery-copy a {
+  color: #ff9aaa;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 154, 170, .45);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.sources-discovery-copy a:hover { color: #ffc0c8; text-decoration-color: currentColor; }
 .sources-heading-actions { display: flex; flex: 0 0 auto; gap: 9px; }
 .sources-heading-actions button {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 34px;
   align-items: center;
   gap: 7px;
   padding: 0 13px;
@@ -442,7 +508,8 @@ function formatDate(seconds) {
 .sources-empty strong { color: var(--text); font-size: 14px; font-weight: 560; }
 .sources-empty span { max-width: 440px; line-height: 1.6; }
 @media (max-width: 900px) {
-  .sources-heading { align-items: flex-start; flex-direction: column; gap: 16px; }
+  .sources-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .sources-title-line { gap: 4px 14px; }
   .source-card { grid-template-columns: 46px minmax(0, 1fr); }
   .source-actions { grid-column: 2; justify-content: flex-start; flex-wrap: wrap; }
   .source-order { grid-row: 1 / span 2; }

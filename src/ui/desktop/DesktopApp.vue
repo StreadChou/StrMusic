@@ -255,6 +255,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
             v-if="activeNav === 'library' && !libraryDetail"
             @open-liked="openLikedPlaylist"
             @open-playlist="openUserPlaylist"
+            @open-favorite-playlist="openFavoritePlaylist"
             @create-playlist="openCreatePlaylist"
           />
           <UserPlaylistPage

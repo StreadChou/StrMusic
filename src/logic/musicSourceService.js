@@ -1,4 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+
+export const musicSourceRepositoryUrl = "https://github.com/pdone/lx-music-source";
 
 function requireTauri() {
   if (!isTauri()) throw new Error("音乐源管理只能在桌面应用中使用");
@@ -37,4 +40,12 @@ export async function deleteMusicSource(id) {
 export async function reorderMusicSources(ids) {
   requireTauri();
   return invoke("reorder_music_sources", { request: { ids } });
+}
+
+export async function openMusicSourceRepository() {
+  if (!isTauri()) {
+    window.open(musicSourceRepositoryUrl, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await openUrl(musicSourceRepositoryUrl);
 }

@@ -1,10 +1,28 @@
 <script setup>
-import { onMounted } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { useFavoritePlaylists } from "../../../logic/favoritePlaylistStore";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
+import SearchCover from "../components/SearchCover.vue";
 import UserPlaylistCover from "../components/UserPlaylistCover.vue";
 
-const emit = defineEmits(["open-liked", "open-playlist", "create-playlist"]);
+const emit = defineEmits([
+  "open-liked",
+  "open-playlist",
+  "open-favorite-playlist",
+  "create-playlist",
+]);
+const titleTabs = [
+  { id: "mine", label: "我的歌单" },
+  { id: "favorites", label: "收藏的歌单" },
+];
+const activeTitleTab = ref("mine");
+const orderedTitleTabs = computed(() => (
+  activeTitleTab.value === "mine" ? titleTabs : [...titleTabs].reverse()
+));
+const activeTitleLabel = computed(
+  () => titleTabs.find((tab) => tab.id === activeTitleTab.value)?.label || titleTabs[0].label,
+);
 const {
   likedPlaylist,
   playlists,
@@ -13,59 +31,81 @@ const {
   error,
   loadUserLibrary,
 } = useUserLibrary();
+const {
+  favorites,
+  loading: favoritesLoading,
+  loaded: favoritesLoaded,
+  error: favoritesError,
+  loadFavoritePlaylists,
+} = useFavoritePlaylists();
+const myPlaylists = computed(() => [likedPlaylist.value, ...playlists.value]);
 
 onMounted(() => {
   void loadUserLibrary().catch(() => {});
+  void loadFavoritePlaylists().catch(() => {});
 });
+
+function selectTitleTab(id) {
+  if (activeTitleTab.value === id) return;
+  activeTitleTab.value = id;
+}
+
+function playlistKey(playlist) {
+  return playlist.kind === "liked" ? "liked" : playlist.id;
+}
+
+function openMyPlaylist(playlist) {
+  if (playlist.kind === "liked") {
+    emit("open-liked");
+    return;
+  }
+  emit("open-playlist", playlist);
+}
 </script>
 
 <template>
-  <main class="user-library-page" aria-label="我的音乐">
+  <main class="user-library-page" :aria-label="activeTitleLabel">
     <header class="user-library-heading">
-      <div>
-        <span class="user-library-kicker">LIBRARY / MINE</span>
-        <h1>我的音乐</h1>
-        <p>我喜欢的音乐和创建的歌单保存在本地。封面可以自动跟随歌曲，也可以上传并裁剪。</p>
+      <div class="user-library-heading-copy">
+        <span class="user-library-kicker">LIBRARY / PLAYLISTS</span>
+        <div class="user-library-title-line">
+          <h1 class="user-library-visually-hidden">{{ activeTitleLabel }}</h1>
+          <TransitionGroup
+            name="library-title-swap"
+            tag="div"
+            class="user-library-title-switcher"
+            role="group"
+            aria-label="歌单分类"
+          >
+            <button
+              v-for="tab in orderedTitleTabs"
+              :key="tab.id"
+              type="button"
+              class="user-library-title-tab"
+              :class="{ 'is-active': activeTitleTab === tab.id }"
+              :aria-pressed="activeTitleTab === tab.id"
+              @click="selectTitleTab(tab.id)"
+            >{{ tab.label }}</button>
+          </TransitionGroup>
+        </div>
       </div>
       <button type="button" class="user-library-create" @click="emit('create-playlist')">
         <DesktopIcon name="playlist" />创建歌单
       </button>
     </header>
 
-    <div v-if="loading && !loaded" class="user-library-state" role="status">
-      <q-spinner-dots color="primary" size="30px" />
-      <span>正在读取本地音乐库…</span>
-    </div>
-    <div v-else-if="error" class="user-library-state user-library-state-error" role="alert">
-      <span>{{ error }}</span>
-      <button type="button" @click="loadUserLibrary({ force: true })">重试</button>
-    </div>
-    <template v-else>
-      <section class="user-library-featured" aria-label="我喜欢的音乐">
-        <button type="button" class="liked-library-card" @click="emit('open-liked')">
-          <span class="liked-library-cover">
-            <UserPlaylistCover :playlist="likedPlaylist" fill />
-            <span class="liked-library-badge"><DesktopIcon name="heart" /></span>
-          </span>
-          <span class="liked-library-copy">
-            <small>SPECIAL PLAYLIST</small>
-            <strong>我喜欢的音乐</strong>
-            <span>{{ likedPlaylist.trackCount }} 首歌曲</span>
-            <span class="liked-library-description">{{ likedPlaylist.description || "从搜索和歌单中点击爱心，歌曲会出现在这里。" }}</span>
-          </span>
-        </button>
-      </section>
-
-      <section class="user-library-playlists" aria-label="我的歌单">
-        <div class="user-library-section-title">
-          <div>
-            <span>MY PLAYLISTS</span>
-            <strong>我的歌单</strong>
-          </div>
-          <span>{{ playlists.length }} 张</span>
+    <Transition name="library-view" mode="out-in">
+      <section v-if="activeTitleTab === 'mine'" key="mine" class="user-library-playlists" aria-label="我的歌单">
+        <div v-if="loading && !loaded" class="user-library-state" role="status">
+          <q-spinner-dots color="primary" size="30px" />
+          <span>正在读取本地音乐库…</span>
         </div>
-        <div v-if="playlists.length" class="user-library-grid">
-          <button v-for="playlist in playlists" :key="playlist.id" type="button" class="user-playlist-card" @click="emit('open-playlist', playlist)">
+        <div v-else-if="error" class="user-library-state user-library-state-error" role="alert">
+          <span>{{ error }}</span>
+          <button type="button" @click="loadUserLibrary({ force: true })">重试</button>
+        </div>
+        <div v-else class="user-library-grid">
+          <button v-for="playlist in myPlaylists" :key="playlistKey(playlist)" type="button" class="user-playlist-card" @click="openMyPlaylist(playlist)">
             <div class="user-playlist-card-cover">
               <UserPlaylistCover :playlist="playlist" fill />
             </div>
@@ -74,14 +114,42 @@ onMounted(() => {
             <small v-if="playlist.description" :title="playlist.description">{{ playlist.description }}</small>
           </button>
         </div>
+      </section>
+
+      <section v-else key="favorites" class="user-library-playlists" aria-label="收藏的歌单">
+        <div v-if="favoritesLoading && !favoritesLoaded" class="user-library-state" role="status">
+          <q-spinner-dots color="primary" size="30px" />
+          <span>正在读取收藏歌单…</span>
+        </div>
+        <div v-else-if="favoritesError" class="user-library-state user-library-state-error" role="alert">
+          <span>{{ favoritesError }}</span>
+          <button type="button" @click="loadFavoritePlaylists({ force: true })">重试</button>
+        </div>
+        <div v-else-if="favorites.length" class="user-library-grid">
+          <button
+            v-for="favorite in favorites"
+            :key="`${favorite.providerId}:${favorite.remoteId}`"
+            type="button"
+            class="user-playlist-card"
+            @click="emit('open-favorite-playlist', favorite)"
+          >
+            <div class="user-playlist-card-cover">
+              <SearchCover :cover="favorite.cover" fill />
+            </div>
+            <strong :title="favorite.title">{{ favorite.title }}</strong>
+            <span>{{ favorite.songCount || 0 }} 首歌曲</span>
+            <small v-if="favorite.description || favorite.author" :title="favorite.description || favorite.author">
+              {{ favorite.description || favorite.author }}
+            </small>
+          </button>
+        </div>
         <div v-else class="user-library-empty">
-          <div><DesktopIcon name="playlist" /></div>
-          <strong>还没有创建歌单</strong>
-          <span>创建歌单后，可以从公开歌单 Fork，或使用歌曲列表中的喜欢按钮积累喜欢的音乐。</span>
-          <button type="button" @click="emit('create-playlist')">创建第一张歌单</button>
+          <div><DesktopIcon name="heart" /></div>
+          <strong>还没有收藏歌单</strong>
+          <span>在公开歌单详情页点击收藏后，歌单会出现在这里。</span>
         </div>
       </section>
-    </template>
+    </Transition>
   </main>
 </template>
 
@@ -100,14 +168,83 @@ onMounted(() => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
 }
-.user-library-kicker, .user-library-section-title > div > span { color: var(--red); font-family: "SFMono-Regular", monospace; font-size: 9px; letter-spacing: .16em; }
-.user-library-heading h1 { margin: 7px 0 8px; font-size: clamp(28px, 3.4vw, 40px); font-weight: 650; letter-spacing: -.05em; }
-.user-library-heading p { max-width: 630px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.user-library-heading-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+.user-library-kicker {
+  color: #8c8c98;
+  font-family: "SFMono-Regular", "Cascadia Code", monospace;
+  font-size: 9px;
+  letter-spacing: .18em;
+}
+.user-library-title-line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+}
+.user-library-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.user-library-title-switcher {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 14px;
+}
+.user-library-title-tab {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    color .25s ease,
+    font-size .5s cubic-bezier(.22, 1, .36, 1),
+    font-weight .25s ease,
+    letter-spacing .5s cubic-bezier(.22, 1, .36, 1);
+}
+.user-library-title-tab.is-active {
+  color: var(--text);
+  font-size: clamp(23px, 3vw, 31px);
+  font-weight: 660;
+  letter-spacing: -.035em;
+  cursor: default;
+}
+.user-library-title-tab:not(.is-active):hover { color: var(--text); }
+.user-library-title-tab:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid rgba(250, 59, 85, .65);
+  outline-offset: 4px;
+}
+.library-title-swap-move { transition: transform .5s cubic-bezier(.22, 1, .36, 1); }
+.library-view-enter-active,
+.library-view-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.library-view-enter-from { opacity: 0; transform: translateY(5px); }
+.library-view-leave-to { opacity: 0; transform: translateY(-4px); }
 .user-library-create {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 34px;
   flex: 0 0 auto;
   align-items: center;
   gap: 7px;
@@ -123,37 +260,7 @@ onMounted(() => {
 .user-library-create .desktop-icon { width: 15px; height: 15px; }
 .user-library-state { display: flex; flex: 1; min-height: 300px; flex-direction: column; align-items: center; justify-content: center; gap: 13px; color: var(--muted); font-size: 12px; }
 .user-library-state-error button { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgba(255, 255, 255, .05); color: var(--text); cursor: pointer; }
-.user-library-featured { flex-shrink: 0; margin-bottom: 29px; }
-.liked-library-card {
-  display: flex;
-  width: min(560px, 100%);
-  align-items: center;
-  gap: 19px;
-  padding: 13px;
-  border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 14px;
-  background:
-    radial-gradient(circle at 12% 42%, rgba(250, 59, 85, .16), transparent 42%),
-    rgba(255, 255, 255, .035);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color .18s ease, background .18s ease, transform .18s ease;
-}
-.liked-library-card:hover { border-color: rgba(250, 59, 85, .32); background-color: rgba(255, 255, 255, .055); transform: translateY(-1px); }
-.liked-library-cover { position: relative; display: block; width: 118px; height: 118px; flex: 0 0 118px; overflow: hidden; border-radius: 10px; box-shadow: 0 14px 30px rgba(0, 0, 0, .25); }
-.liked-library-badge { position: absolute; right: 7px; bottom: 7px; display: grid; width: 25px; height: 25px; place-items: center; border: 1px solid rgba(255, 255, 255, .25); border-radius: 50%; background: rgba(22, 16, 19, .76); color: #ff8697; backdrop-filter: blur(8px); }
-.liked-library-badge .desktop-icon { width: 13px; height: 13px; fill: currentColor; stroke-width: 1.8; }
-.liked-library-copy { display: grid; min-width: 0; gap: 5px; }
-.liked-library-copy small { color: #ff8d9d; font-family: "SFMono-Regular", monospace; font-size: 8px; letter-spacing: .16em; }
-.liked-library-copy strong { font-size: clamp(19px, 2.4vw, 25px); font-weight: 650; letter-spacing: -.025em; }
-.liked-library-copy > span { color: var(--muted); font-size: 11px; }
-.liked-library-copy .liked-library-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 2px; line-height: 1.5; }
 .user-library-playlists { flex-shrink: 0; }
-.user-library-section-title { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.user-library-section-title > div { display: grid; gap: 5px; }
-.user-library-section-title strong { font-size: 16px; font-weight: 620; }
-.user-library-section-title > span { color: var(--muted); font-size: 11px; }
 .user-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 22px 15px; }
 .user-playlist-card { min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .user-playlist-card-cover { aspect-ratio: 1; margin-bottom: 9px; overflow: hidden; border-radius: 10px; background: rgba(255, 255, 255, .05); box-shadow: 0 10px 24px rgba(0, 0, 0, .18); transition: transform .22s ease, box-shadow .22s ease; }
@@ -170,12 +277,13 @@ onMounted(() => {
 .user-library-empty button { margin-top: 5px; padding: 7px 11px; border: 1px solid rgba(250, 59, 85, .3); border-radius: 6px; background: rgba(250, 59, 85, .13); color: #ffc0c8; font-size: 11px; cursor: pointer; }
 @media (max-width: 760px) {
   .user-library-page { padding: 22px 18px 28px; }
-  .user-library-heading { align-items: flex-start; flex-direction: column; gap: 14px; }
-  .liked-library-cover { width: 94px; height: 94px; flex-basis: 94px; }
+  .user-library-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .user-library-grid { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 18px 11px; }
 }
-@media (max-width: 450px) {
-  .liked-library-card { align-items: flex-start; gap: 13px; padding: 10px; }
-  .liked-library-cover { width: 82px; height: 82px; flex-basis: 82px; }
+@media (prefers-reduced-motion: reduce) {
+  .user-library-title-tab,
+  .library-title-swap-move,
+  .library-view-enter-active,
+  .library-view-leave-active { transition: none; }
 }
 </style>
