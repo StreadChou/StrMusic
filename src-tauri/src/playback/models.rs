@@ -53,6 +53,7 @@ pub struct ResolvedMusicUrl {
     pub source_id: i64,
     pub source_name: String,
     pub quality: String,
+    pub session_id: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]

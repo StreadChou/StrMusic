@@ -146,16 +146,21 @@ Rust 侧在 `src-tauri/src/MusicSourceAdapter/` 下组织对外命令、中转�
 
 ## 在线播放架构
 
-在线播放地址由 Rust 主进程解析。`resolve_music_url` 校验平台、音质优先顺序和曲目元数据后，同时向所有支持该平台的 LX Music 音乐源发起解析；每个音乐源运行在独立的隐藏 `music-source-runtime-<id>` WebView 中，通过受控 `source_runtime_http` 命令发起网络请求。首个成功结果会立即登记为短期媒体 token 并返回，其他仍在进行的请求全部丢弃；单个音乐源内部仍按用户设置的音质顺序降级。全部失败时按音乐源启用顺序汇总错误。媒体地址只向桌面主窗口暴露 `strmusic-media` 代理，避免把任意网络能力开放给 WebView。
+在线播放地址由 Rust 主进程解析。`resolve_music_url` 校验平台、音质优先顺序和曲目元数据后，同时向所有支持该平台的 LX Music 音乐源发起解析；每个音乐源运行在独立的隐藏 `music-source-runtime-<id>` WebView 中，通过受控 `source_runtime_http` 命令发起网络请求。首个成功结果会立即登记为短期媒体 token 并返回，其他候选继续保留在解析会话中；前端的音频稳定播放约 1 秒后通过 `confirm_music_url_playback` 确认并释放其余候选，若播放报错则通过 `resolve_next_music_url` 取下一个候选。切歌或停止会取消会话。单个音乐源内部仍按用户设置的音质顺序降级，全部失败时按音乐源启用顺序汇总错误。后端同一时间只保留一个解析会话，候选队列有界，并有 3 分钟硬超时兜底，避免后台任务和候选无限累积。媒体地址只向桌面主窗口暴露 `strmusic-media` 代理，避免把任意网络能力开放给 WebView。
+
+当前曲目解析成功后，前端会通过 `prefetch_music_url` 按顺序播放队列预取相邻曲目：优先下一首，再预取上一首；循环模式为「列表循环」时会覆盖首尾。后台预取会在注册媒体 token 前用受控 Range 请求探测地址，校验 HTTP 状态、文件大小、音频 MIME 和常见文件头；不可播放时继续尝试同一音源的其他音质及下一个音源。切到下一首时，当前曲目未发生播放错误的地址会保留给上一曲，回切时优先复用。预取只缓存媒体地址、不创建额外解析会话，缓存最多保留 4 项；停止播放、队列变化或音质优先级变化后会移除不再相邻的条目。随机播放不预取，避免无法确定目标时产生无效请求。
+
+公开歌单和用户歌单详情页停留约 600 毫秒后，逻辑层会静默预测「播放全部」：优先预热第一首，再预热紧随其后的第二首；页面预测优先于当前播放队列的相邻预取。若用户点击播放时该曲仍在预取中，会复用同一个在途请求。离开歌单页会撤销预测并清理对应缓存，切歌后的旧预测结果不会写回。
 
 ```text
 src/ui/desktop/pages/*
   -> src/logic/playerStore.js
   -> src/logic/playbackService.js
-  -> Tauri invoke("resolve_music_url")
+  -> Tauri invoke("resolve_music_url" / "prefetch_music_url")
   -> src-tauri/src/playback/commands.rs
   -> src-tauri/src/playback/runtime.rs
-     -> 每个音乐源一个隐藏 WebView，并行解析并采用首个成功结果
+     -> 每个音乐源一个隐藏 WebView，并行解析并保留后备候选
+     -> src-tauri/src/playback/probe.rs，预取地址注册前验证可播放性
      -> src-tauri/src/playback/network.rs
   -> src-tauri/src/playback/media.rs
 ```

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useFavoritePlaylists } from "../../../logic/favoritePlaylistStore";
 import { loadAllPlaylistTracks } from "../../../logic/playlistService";
 import { loadSearchCover } from "../../../logic/searchService";
@@ -30,6 +30,14 @@ function toTrack(track) {
 function playAll() {
   if (tracks.value.length) player.setQueue(tracks.value.map(toTrack), { index: 0, autoplay: true });
 }
+watch(
+  [tracks, sourceLabel],
+  () => {
+    player.predictPlayback(tracks.value.map(toTrack), { count: 2 });
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => player.clearPlaybackPrediction());
 async function toggleFavorite() {
   if (favoriteLoading.value) return;
   favoriteLoading.value = true;

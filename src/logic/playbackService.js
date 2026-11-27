@@ -14,16 +14,46 @@ function toPlaybackTrack(track) {
 
 export async function resolveMusicUrl(track, qualities = DEFAULT_PLAYBACK_QUALITY_PRIORITY) {
   const resolved = await invoke("resolve_music_url", {
-    request: {
-      source: track.source,
-      qualities: [...qualities],
-      track: toPlaybackTrack(track),
-    },
+    request: resolveRequest(track, qualities),
   });
+  return requireMediaUrl(resolved);
+}
+
+export async function prefetchMusicUrl(track, qualities = DEFAULT_PLAYBACK_QUALITY_PRIORITY) {
+  const resolved = await invoke("prefetch_music_url", {
+    request: resolveRequest(track, qualities),
+  });
+  return requireMediaUrl(resolved);
+}
+
+export async function resolveNextMusicUrl(sessionId) {
+  const resolved = await invoke("resolve_next_music_url", { sessionId });
+  return requireMediaUrl(resolved);
+}
+
+export async function confirmMusicUrlPlayback(sessionId) {
+  if (!sessionId) return;
+  await invoke("confirm_music_url_playback", { sessionId });
+}
+
+export async function cancelMusicUrlResolution(sessionId) {
+  if (!sessionId) return;
+  await invoke("cancel_music_url_resolution", { sessionId });
+}
+
+function requireMediaUrl(resolved) {
   if (!resolved?.mediaUrl) {
     throw new Error("音乐源没有返回可播放的媒体地址");
   }
   return resolved;
+}
+
+function resolveRequest(track, qualities) {
+  return {
+    source: track.source,
+    qualities: [...qualities],
+    track: toPlaybackTrack(track),
+  };
 }
 
 export async function setPlaybackSleepInhibitor(enabled) {

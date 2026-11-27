@@ -1,6 +1,8 @@
 use super::{
     media::MediaRegistry,
-    models::{RuntimeScriptInfo, RuntimeSourceCapability, SourceRuntimeBootstrap},
+    models::{
+        ResolvedMusicUrl, RuntimeScriptInfo, RuntimeSourceCapability, SourceRuntimeBootstrap,
+    },
 };
 use crate::{
     MusicSourceAdapter::models::SourceId,
@@ -16,7 +18,7 @@ use tauri::{
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry,
     webview::NewWindowResponse,
 };
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 
 const SOURCE_RUNTIME_WINDOW_PREFIX: &str = "music-source-runtime";
 const INIT_TIMEOUT: Duration = Duration::from_secs(12);
@@ -24,6 +26,10 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(40);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const WINDOW_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 const WINDOW_RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const MAX_RESOLUTION_SESSION_ID_CHARS: usize = 80;
+
+pub type MusicResolutionResult = Result<ResolvedMusicUrl, String>;
+pub type MusicResolutionReceiver = Arc<AsyncMutex<mpsc::Receiver<MusicResolutionResult>>>;
 
 #[derive(Debug, Clone)]
 enum RuntimePhase {
@@ -53,6 +59,17 @@ struct PendingRequest {
     sender: oneshot::Sender<PendingResponse>,
 }
 
+struct ResolutionSession {
+    receiver: MusicResolutionReceiver,
+    cancel: oneshot::Sender<()>,
+}
+
+#[derive(Default)]
+struct ResolutionState {
+    current: Option<(String, ResolutionSession)>,
+    sequence: u64,
+}
+
 #[derive(Default)]
 struct RuntimeState {
     active: HashMap<i64, ActiveRuntime>,
@@ -65,6 +82,7 @@ struct RuntimeState {
 pub struct PlaybackRuntime {
     state: Mutex<RuntimeState>,
     activation: Mutex<HashMap<i64, Arc<AsyncMutex<()>>>>,
+    resolution: Mutex<ResolutionState>,
     media: MediaRegistry,
 }
 
@@ -308,6 +326,66 @@ impl PlaybackRuntime {
             .is_ok_and(|state| active_by_label(&state, webview_label).is_some())
     }
 
+    pub fn start_resolution_session(
+        &self,
+        receiver: MusicResolutionReceiver,
+        cancel: oneshot::Sender<()>,
+    ) -> Result<String, String> {
+        let mut state = self
+            .resolution
+            .lock()
+            .map_err(|_| "播放解析会话状态已损坏".to_owned())?;
+        if let Some((_, previous)) = state.current.take() {
+            let _ = previous.cancel.send(());
+        }
+        state.sequence = state.sequence.wrapping_add(1);
+        let session_id = format!("resolution-{:x}-{}", timestamp_millis(), state.sequence);
+        state.current = Some((session_id.clone(), ResolutionSession { receiver, cancel }));
+        Ok(session_id)
+    }
+
+    pub fn resolution_receiver(&self, session_id: &str) -> Result<MusicResolutionReceiver, String> {
+        validate_resolution_session_id(session_id)?;
+        let state = self
+            .resolution
+            .lock()
+            .map_err(|_| "播放解析会话状态已损坏".to_owned())?;
+        state
+            .current
+            .as_ref()
+            .filter(|(current_id, _)| current_id == session_id)
+            .map(|(_, session)| session.receiver.clone())
+            .ok_or_else(|| "播放解析会话已过期，请重新解析当前歌曲".to_owned())
+    }
+
+    pub fn cancel_resolution_session(&self, session_id: &str) -> Result<(), String> {
+        let mut state = self
+            .resolution
+            .lock()
+            .map_err(|_| "播放解析会话状态已损坏".to_owned())?;
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|(current_id, _)| current_id == session_id)
+            && let Some((_, session)) = state.current.take()
+        {
+            let _ = session.cancel.send(());
+        }
+        Ok(())
+    }
+
+    pub fn finish_resolution_session(&self, session_id: &str) {
+        if let Ok(mut state) = self.resolution.lock()
+            && state
+                .current
+                .as_ref()
+                .is_some_and(|(current_id, _)| current_id == session_id)
+            && let Some((_, session)) = state.current.take()
+        {
+            let _ = session.cancel.send(());
+        }
+    }
+
     pub async fn supported_qualities(
         &self,
         source: SourceId,
@@ -530,6 +608,16 @@ fn runtime_window_label(source_id: i64) -> String {
     format!("{SOURCE_RUNTIME_WINDOW_PREFIX}-{source_id}")
 }
 
+fn validate_resolution_session_id(session_id: &str) -> Result<(), String> {
+    if session_id.is_empty()
+        || session_id.len() > MAX_RESOLUTION_SESSION_ID_CHARS
+        || !session_id.starts_with("resolution-")
+    {
+        return Err("播放解析会话编号无效".to_owned());
+    }
+    Ok(())
+}
+
 fn normalize_sources(
     sources: BTreeMap<String, RuntimeSourceCapability>,
 ) -> BTreeMap<String, RuntimeSourceCapability> {
@@ -649,6 +737,75 @@ mod tests {
     fn runtime_windows_are_scoped_per_source() {
         assert_eq!(runtime_window_label(7), "music-source-runtime-7");
         assert_ne!(runtime_window_label(7), runtime_window_label(8));
+    }
+
+    #[test]
+    fn only_one_resolution_session_is_retained() {
+        let runtime = PlaybackRuntime::default();
+        let (_first_sender, first_receiver) = mpsc::channel(1);
+        let first_receiver = Arc::new(AsyncMutex::new(first_receiver));
+        let (first_cancel, mut first_cancelled) = oneshot::channel();
+        let first_id = runtime
+            .start_resolution_session(first_receiver, first_cancel)
+            .expect("start first session");
+
+        let (_second_sender, second_receiver) = mpsc::channel(1);
+        let second_receiver = Arc::new(AsyncMutex::new(second_receiver));
+        let (second_cancel, _second_cancelled) = oneshot::channel();
+        let second_id = runtime
+            .start_resolution_session(second_receiver, second_cancel)
+            .expect("start second session");
+
+        assert_ne!(first_id, second_id);
+        assert_eq!(first_cancelled.try_recv(), Ok(()));
+        assert!(runtime.resolution_receiver(&first_id).is_err());
+        assert!(runtime.resolution_receiver(&second_id).is_ok());
+    }
+
+    #[test]
+    fn cancelling_a_resolution_session_releases_it() {
+        let runtime = PlaybackRuntime::default();
+        let (_sender, receiver) = mpsc::channel(1);
+        let receiver = Arc::new(AsyncMutex::new(receiver));
+        let (cancel, mut cancelled) = oneshot::channel();
+        let session_id = runtime
+            .start_resolution_session(receiver, cancel)
+            .expect("start session");
+
+        runtime
+            .cancel_resolution_session(&session_id)
+            .expect("cancel session");
+
+        assert_eq!(cancelled.try_recv(), Ok(()));
+        assert!(runtime.resolution_receiver(&session_id).is_err());
+    }
+
+    #[test]
+    fn finishing_a_resolution_session_wakes_its_worker() {
+        let runtime = PlaybackRuntime::default();
+        let (_sender, receiver) = mpsc::channel(1);
+        let receiver = Arc::new(AsyncMutex::new(receiver));
+        let (cancel, mut cancelled) = oneshot::channel();
+        let session_id = runtime
+            .start_resolution_session(receiver, cancel)
+            .expect("start session");
+
+        runtime.finish_resolution_session(&session_id);
+
+        assert_eq!(cancelled.try_recv(), Ok(()));
+        assert!(runtime.resolution_receiver(&session_id).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_resolution_session_ids() {
+        let runtime = PlaybackRuntime::default();
+        assert!(runtime.resolution_receiver("").is_err());
+        assert!(runtime.resolution_receiver("not-a-session").is_err());
+        assert!(
+            runtime
+                .resolution_receiver(&format!("resolution-{}", "x".repeat(100)))
+                .is_err()
+        );
     }
 
     #[test]

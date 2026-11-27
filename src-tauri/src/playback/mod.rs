@@ -2,6 +2,7 @@ pub(crate) mod commands;
 mod media;
 mod models;
 mod network;
+mod probe;
 mod runtime;
 pub(crate) mod sleep;
 

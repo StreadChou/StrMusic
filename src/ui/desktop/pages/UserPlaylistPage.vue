@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { usePlayerStore } from "../../../logic/playerStore";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
@@ -45,6 +45,14 @@ watch(() => props.playlistId, () => {
   confirmDelete.value = false;
   void load({ force: true });
 }, { immediate: true });
+watch(
+  tracks,
+  () => {
+    player.predictPlayback(tracks.value, { count: 2 });
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => player.clearPlaybackPrediction());
 
 function playAll() {
   if (!tracks.value.length) return;
