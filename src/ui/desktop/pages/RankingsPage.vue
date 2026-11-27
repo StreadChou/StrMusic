@@ -1,21 +1,16 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
 import { usePlayerStore } from "../../../logic/playerStore";
 import { useRankings } from "../../../logic/useRankings";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
+import TrackTable from "../components/TrackTable.vue";
 
-const ROW_HEIGHT = 58;
-const OVERSCAN_ROWS = 5;
 const MAX_VIRTUAL_TRACKS = 1000;
 
 const source = ref(defaultSearchSource);
 const player = usePlayerStore();
-const scrollArea = ref(null);
-const scrollTop = ref(0);
-const viewportHeight = ref(0);
-let resizeObserver = null;
 const {
   boards,
   boardLoading,
@@ -46,37 +41,6 @@ const displayTotal = computed(() => total.value || selectedBoard.value?.track_co
 const virtualTotal = computed(
   () => Math.min(MAX_VIRTUAL_TRACKS, Math.max(total.value, tracks.value.length)),
 );
-const virtualHeight = computed(() => virtualTotal.value * ROW_HEIGHT);
-const virtualStart = computed(
-  () => Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN_ROWS),
-);
-const virtualOffset = computed(() => virtualStart.value * ROW_HEIGHT);
-const visibleRows = computed(() => {
-  const start = virtualStart.value;
-  const visibleCount = Math.ceil(
-    Math.max(viewportHeight.value, ROW_HEIGHT) / ROW_HEIGHT,
-  ) + OVERSCAN_ROWS * 2;
-  const end = Math.min(virtualTotal.value, start + visibleCount);
-  return Array.from({ length: Math.max(0, end - start) }, (_, offset) => {
-    const index = start + offset;
-    return { index, track: tracks.value[index] || null };
-  });
-});
-
-function measureViewport() {
-  viewportHeight.value = scrollArea.value?.clientHeight || 0;
-}
-
-function resetScroll() {
-  if (scrollArea.value) scrollArea.value.scrollTop = 0;
-  scrollTop.value = 0;
-}
-
-function handleScroll(event) {
-  const top = Math.max(0, event.currentTarget.scrollTop || 0);
-  scrollTop.value = top;
-  if (top > 0) requestAllTracks();
-}
 
 function selectSource(sourceId) {
   if (source.value !== sourceId) source.value = sourceId;
@@ -96,12 +60,6 @@ function formatCompact(value) {
   return compactFormatter.format(Number(value) || 0);
 }
 
-function formatDuration(seconds) {
-  const value = Number(seconds) || 0;
-  if (!value) return "—";
-  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
-}
-
 function toTrack(track) {
   return {
     ...track,
@@ -110,37 +68,15 @@ function toTrack(track) {
   };
 }
 
-function isCurrentTrack(track) {
-  return player.currentTrack?.id === track.id && player.currentTrack?.source === source.value;
-}
-
-function playTrack(track) {
-  player.play(toTrack(track));
-}
-
 function playAll() {
   if (tracks.value.length) {
     player.setQueue(tracks.value.map(toTrack), { index: 0, autoplay: true });
   }
 }
 
-watch(selectedBoardId, async () => {
-  resetScroll();
-  await nextTick();
-  measureViewport();
-}, { flush: "post" });
-
-onMounted(() => {
-  measureViewport();
-  if (typeof ResizeObserver !== "undefined" && scrollArea.value) {
-    resizeObserver = new ResizeObserver(measureViewport);
-    resizeObserver.observe(scrollArea.value);
-  }
-});
-
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect();
-});
+function handleTrackScroll(details) {
+  if (details.index > 0 || details.from > 0) requestAllTracks();
+}
 </script>
 
 <template>
@@ -225,80 +161,30 @@ onBeforeUnmount(() => {
           </header>
 
           <section class="ranking-track-panel" aria-label="榜单曲目">
-            <header class="ranking-columns" aria-hidden="true">
-              <span>#</span>
-              <span>歌曲</span>
-              <span class="ranking-column-album">专辑</span>
-              <span class="ranking-column-duration">时长</span>
-            </header>
-            <div
-              ref="scrollArea"
-              class="ranking-track-scroll"
-              tabindex="0"
-              :aria-label="`榜单曲目，共 ${formatNumber(displayTotal)} 首`"
-              @scroll.passive="handleScroll"
-            >
-              <div v-if="trackLoading && !tracks.length" class="ranking-track-state" role="status">
-                <q-spinner-dots color="primary" size="28px" />
-                <span>正在加载榜单曲目…</span>
-              </div>
-              <div v-else-if="trackError && !tracks.length" class="ranking-track-state ranking-track-state--error" role="alert">
-                <span>{{ trackError }}</span>
-                <button type="button" @click="retryTracks">重试</button>
-              </div>
-              <div v-else-if="!virtualTotal" class="ranking-track-state" role="status">
-                <DesktopIcon name="music" />
-                <span>这个榜单暂时没有公开曲目</span>
-              </div>
-              <div
-                v-else
-                class="ranking-track-canvas"
-                role="list"
-                :aria-label="`榜单曲目，共 ${formatNumber(virtualTotal)} 首`"
-                :style="{ height: `${virtualHeight}px` }"
-              >
-                <div class="ranking-track-window" :style="{ transform: `translateY(${virtualOffset}px)` }">
-                  <div
-                    v-for="row in visibleRows"
-                    :key="row.track ? `${row.track.rank}-${row.track.id}` : `placeholder-${row.index}`"
-                    class="ranking-track-row"
-                    :class="{
-                      'ranking-track-row--placeholder': !row.track,
-                      'ranking-track-row--active': row.track && isCurrentTrack(row.track),
-                    }"
-                    role="listitem"
-                    :tabindex="row.track ? 0 : -1"
-                    @click="row.track && playTrack(row.track)"
-                    @keydown.enter="row.track && playTrack(row.track)"
-                  >
-                    <template v-if="row.track">
-                      <span class="ranking-position" :class="{ 'ranking-position--podium': row.track.rank <= 3 }">{{ row.track.rank }}</span>
-                      <div class="ranking-track-main">
-                        <span class="ranking-track-cover"><SearchCover :cover="row.track.cover" /></span>
-                        <span class="ranking-track-copy">
-                          <strong :title="row.track.title">{{ row.track.title }}</strong>
-                          <small :title="row.track.artist">{{ row.track.artist || "未知歌手" }}</small>
-                        </span>
-                      </div>
-                      <span class="ranking-album" :title="row.track.album">{{ row.track.album || "—" }}</span>
-                      <span class="ranking-duration">{{ formatDuration(row.track.duration_seconds) }}</span>
-                    </template>
-                    <template v-else>
-                      <span class="ranking-position">{{ row.index + 1 }}</span>
-                      <div class="ranking-track-main">
-                        <span class="ranking-track-cover ranking-track-skeleton"></span>
-                        <span class="ranking-track-copy">
-                          <span class="ranking-placeholder-line ranking-placeholder-line--title"></span>
-                          <span class="ranking-placeholder-line ranking-placeholder-line--artist"></span>
-                        </span>
-                      </div>
-                      <span class="ranking-album"><span class="ranking-placeholder-line ranking-placeholder-line--album"></span></span>
-                      <span class="ranking-duration"><span class="ranking-placeholder-line ranking-placeholder-line--duration"></span></span>
-                    </template>
-                  </div>
-                </div>
-              </div>
+            <div v-if="trackLoading && !tracks.length" class="ranking-track-state" role="status">
+              <q-spinner-dots color="primary" size="28px" />
+              <span>正在加载榜单曲目…</span>
             </div>
+            <div v-else-if="trackError && !tracks.length" class="ranking-track-state ranking-track-state--error" role="alert">
+              <span>{{ trackError }}</span>
+              <button type="button" @click="retryTracks">重试</button>
+            </div>
+            <div v-else-if="!virtualTotal" class="ranking-track-state" role="status">
+              <DesktopIcon name="music" />
+              <span>这个榜单暂时没有公开曲目</span>
+            </div>
+            <TrackTable
+              v-else
+              class="ranking-track-table"
+              :rows="tracks"
+              :total="virtualTotal"
+              :source="source"
+              :source-name="currentSourceLabel"
+              index-mode="rank"
+              :emphasize-top="3"
+              :aria-label="`榜单曲目，共 ${formatNumber(virtualTotal)} 首`"
+              @virtual-scroll="handleTrackScroll"
+            />
             <div v-if="trackError && tracks.length" class="ranking-track-notice" role="alert">
               <span>{{ trackError }}</span>
               <button type="button" @click="retryTracks">重试</button>
@@ -325,7 +211,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   flex-direction: column;
-  padding: 22px clamp(20px, 4vw, 42px) 24px;
+  padding: 22px clamp(14px, 2vw, 24px) 24px;
 }
 .rankings-heading {
   display: flex;
@@ -397,8 +283,8 @@ onBeforeUnmount(() => {
   display: grid;
   min-height: 0;
   flex: 1;
-  grid-template-columns: minmax(228px, 272px) minmax(0, 1fr);
-  gap: clamp(16px, 2.2vw, 26px);
+  grid-template-columns: minmax(204px, 232px) minmax(0, 1fr);
+  gap: clamp(10px, 1.2vw, 16px);
   padding-top: 18px;
 }
 .ranking-directory {
@@ -511,8 +397,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, .06);
 }
 .ranking-board-cover :deep(.song-cover),
-.ranking-hero-art :deep(.song-cover),
-.ranking-track-cover :deep(.song-cover) {
+.ranking-hero-art :deep(.song-cover) {
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -649,138 +534,11 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: rgba(11, 12, 18, .32);
 }
-.ranking-columns,
-.ranking-track-row {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1.7fr) minmax(100px, .72fr) 58px;
-  align-items: center;
-  gap: 8px;
-}
-.ranking-columns {
-  min-height: 36px;
-  flex: 0 0 auto;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-}
-.ranking-columns > span:first-child { text-align: center; }
-.ranking-column-duration { text-align: right; }
-.ranking-track-scroll {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  outline: none;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.ranking-track-scroll:focus-visible {
-  box-shadow: inset 0 0 0 1px rgba(250, 59, 85, .34);
-}
-.ranking-track-canvas {
-  position: relative;
-  width: 100%;
-}
-.ranking-track-window {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  will-change: transform;
-}
-.ranking-track-row {
-  box-sizing: border-box;
-  height: 58px;
-  min-height: 58px;
-  padding: 7px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, .045);
-  cursor: pointer;
-  outline: none;
-}
-.ranking-track-row:hover { background: rgba(255, 255, 255, .035); }
-.ranking-track-row:focus-visible {
-  box-shadow: inset 0 0 0 1px rgba(250, 59, 85, .45);
-}
-.ranking-track-row--active,
-.ranking-track-row--active:hover {
-  background: rgba(250, 59, 85, .09);
-}
-.ranking-track-row--placeholder:hover { background: transparent; }
-.ranking-track-row--placeholder { cursor: default; }
-.ranking-position {
-  color: #8d8d99;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 620;
-  text-align: center;
-}
-.ranking-position--podium { color: #ff8e9c; }
-.ranking-track-main {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-}
-.ranking-track-cover {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 38px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, .06);
-}
-.ranking-track-cover :deep(.song-cover) { border-radius: 6px; }
-.ranking-track-skeleton,
-.ranking-placeholder-line {
-  background: rgba(255, 255, 255, .075);
-  animation: ranking-placeholder-pulse 1.45s ease-in-out infinite;
-}
-.ranking-track-skeleton { border-radius: 6px; }
-.ranking-placeholder-line {
-  display: block;
-  height: 8px;
-  border-radius: 4px;
-}
-.ranking-placeholder-line--title {
-  width: min(220px, 72%);
-  height: 9px;
-}
-.ranking-placeholder-line--artist { width: 96px; }
-.ranking-placeholder-line--album { width: min(180px, 72%); }
-.ranking-placeholder-line--duration {
-  width: 32px;
-  margin-left: auto;
-}
-.ranking-track-copy {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-.ranking-track-copy strong,
-.ranking-track-copy small,
-.ranking-album {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ranking-track-copy strong {
-  font-size: 12px;
-  font-weight: 580;
-}
-.ranking-track-copy small,
-.ranking-album,
-.ranking-duration {
-  color: var(--muted);
-  font-size: 11px;
-}
-.ranking-duration {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
+.ranking-track-table { flex: 1; }
 .ranking-track-state {
   display: flex;
   min-height: 180px;
+  flex: 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -808,14 +566,6 @@ onBeforeUnmount(() => {
   color: #ff9aa8;
   font-size: 11px;
 }
-@keyframes ranking-placeholder-pulse {
-  0%, 100% { opacity: .42; }
-  50% { opacity: .9; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ranking-track-skeleton,
-  .ranking-placeholder-line { animation: none; }
-}
 .ranking-detail-state {
   display: flex;
   min-height: 240px;
@@ -833,11 +583,7 @@ onBeforeUnmount(() => {
   opacity: .42;
 }
 @media (max-width: 1040px) {
-  .rankings-workspace { grid-template-columns: minmax(210px, 246px) minmax(0, 1fr); }
-  .ranking-columns,
-  .ranking-track-row { grid-template-columns: 46px minmax(0, 1fr) 54px; }
-  .ranking-column-album,
-  .ranking-album { display: none; }
+  .rankings-workspace { grid-template-columns: minmax(190px, 214px) minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   .rankings-page {
@@ -876,16 +622,11 @@ onBeforeUnmount(() => {
     min-height: 320px;
     flex: none;
   }
-  .ranking-track-scroll { max-height: 52vh; }
+  .ranking-track-table { height: 52vh; flex: none; }
 }
 @media (max-width: 480px) {
   .ranking-hero-copy h2 { white-space: normal; }
   .ranking-hero-art { width: 62px; }
   .ranking-hero-meta span:last-child { display: none; }
-  .ranking-columns,
-  .ranking-track-row { grid-template-columns: 38px minmax(0, 1fr) 48px; gap: 5px; }
-  .ranking-columns,
-  .ranking-track-row { padding-inline: 10px; }
-  .ranking-track-cover { width: 34px; height: 34px; flex-basis: 34px; }
 }
 </style>

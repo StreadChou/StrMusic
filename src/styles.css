@@ -98,24 +98,7 @@ button, input { font: inherit; }
 .search-platforms button:hover, .search-platforms button[aria-pressed="true"] { color: var(--text); }
 .search-platforms button[aria-pressed="true"] { border-bottom-color: var(--red); }
 .search-results { min-height: 0; flex: 1 1 0; overflow: auto; overscroll-behavior-y: contain; }
-.search-result-table { width: 100%; min-width: 460px; table-layout: fixed; border-collapse: separate; border-spacing: 0; color: #c4c4cc; font-size: 13px; }
-.search-result-table th, .search-result-table td { padding: 9px 12px; text-align: left; }
-.search-result-table th { position: sticky; z-index: 1; top: 0; border-bottom: 1px solid var(--line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--muted); font-weight: 600; }
-.search-result-table td, .search-song-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-result-table tbody tr:hover { background: rgba(255, 255, 255, .035); }
-.search-title-column { width: 40%; }
-.search-song { display: flex; min-width: 0; align-items: center; gap: 10px; }
-.search-song-row { cursor: default; }
-.search-song-row--active { background: rgba(250,59,85,.08); }
-.search-song-play { position: relative; display: grid; width: 48px; height: 48px; flex: 0 0 48px; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer; }
-.search-song-play .song-cover { grid-area: 1 / 1; }
-.search-song-play-icon { z-index: 1; display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: rgba(250,59,85,.9); opacity: 0; transform: scale(.8); transition: opacity .16s ease, transform .16s ease; }
-.search-song-play-icon .desktop-icon { width: 15px; height: 15px; }
-.search-song-play:hover .search-song-play-icon, .search-song-row--active .search-song-play-icon { opacity: 1; transform: scale(1); }
-.search-song-text { display: grid; min-width: 0; gap: 3px; }
-.search-song strong { color: var(--text); font-weight: 550; }
-.search-song-album { color: var(--muted); font-size: 12px; }
-.search-result-table .search-like-column { width: 54px; text-align: center; }
+.search-track-results { display: flex; min-height: 0; flex: 1 1 0; overflow: hidden; }
 .search-playlist-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .search-playlist-card { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .025); text-align: left; color: inherit; cursor: pointer; }
 .search-playlist-card:hover { background: rgba(255, 255, 255, .06); }
@@ -124,8 +107,6 @@ button, input { font: inherit; }
 .search-playlist-text strong, .search-playlist-text span, .search-playlist-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-playlist-text strong { font-size: 13px; }
 .search-playlist-text span, .search-playlist-text small { color: var(--muted); font-size: 11px; }
-.search-like-column .desktop-icon { width: 17px; height: 17px; margin: 0 auto; color: var(--muted); stroke-width: 1.6; }
-.search-duration-column { width: 64px; font-variant-numeric: tabular-nums; }
 .search-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); font-size: 13px; }
 .search-state-error button, .search-pagination button { padding: 7px 12px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgba(255, 255, 255, .04); color: var(--text); cursor: pointer; }
 .search-state-error button:hover, .search-pagination button:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
@@ -261,7 +242,6 @@ button, input { font: inherit; }
   .player-tools { display: none; }
   .transport { align-items: center; }
   .transport-button { display: none; }
-  .search-result-table th, .search-result-table td { padding-inline: 8px; }
 }
 @media (max-width: 450px) {
   .content-heading { padding-right: 16px; padding-left: 16px; }

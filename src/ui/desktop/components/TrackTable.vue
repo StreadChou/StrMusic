@@ -1,0 +1,386 @@
+<script setup>
+import { computed, ref } from "vue";
+import { usePlayerStore } from "../../../logic/playerStore";
+import DesktopIcon from "./DesktopIcon.vue";
+import PlayingWave from "./PlayingWave.vue";
+import SearchCover from "./SearchCover.vue";
+
+const props = defineProps({
+  rows: { type: Array, default: () => [] },
+  total: { type: Number, default: 0 },
+  source: { type: String, default: "" },
+  sourceName: { type: String, default: "" },
+  ariaLabel: { type: String, default: "歌曲列表" },
+  rowHeight: { type: Number, default: 58 },
+  sequenceStart: { type: Number, default: 1 },
+  indexMode: { type: String, default: "sequence", validator: (value) => ["sequence", "rank"].includes(value) },
+  emphasizeTop: { type: Number, default: 0 },
+});
+const emit = defineEmits(["virtual-scroll"]);
+const player = usePlayerStore();
+const scrollArea = ref(null);
+const rowCount = computed(() => Math.max(Number(props.total) || 0, props.rows.length));
+
+function trackWithSource(track) {
+  return {
+    ...track,
+    ...(track.source || props.source ? { source: track.source || props.source } : {}),
+    ...(track.source_name || props.sourceName ? { source_name: track.source_name || props.sourceName } : {}),
+  };
+}
+
+function isCurrentTrack(track) {
+  const source = track.source || props.source;
+  const current = player.currentTrack;
+  return Boolean(current && source && String(current.id) === String(track.id) && current.source === source);
+}
+
+function playTrack(track) {
+  player.play(trackWithSource(track));
+}
+
+function indexLabel(track, index) {
+  if (props.indexMode === "rank" && Number(track.rank) > 0) return track.rank;
+  return props.sequenceStart + index;
+}
+
+function isTopRank(track) {
+  return props.indexMode === "rank"
+    && props.emphasizeTop > 0
+    && Number(track.rank) > 0
+    && Number(track.rank) <= props.emphasizeTop;
+}
+
+function trackKey(track, index) {
+  return `${track.source || props.source || "track"}:${track.id || index}:${index}`;
+}
+
+function formatDuration(seconds) {
+  const value = Number(seconds) || 0;
+  if (!value) return "—";
+  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+}
+
+function rowsForRange(from, size) {
+  return Array.from({ length: size }, (_, offset) => props.rows[from + offset] || null);
+}
+</script>
+
+<template>
+  <div class="track-table">
+    <div
+      ref="scrollArea"
+      class="track-table-scroll"
+      role="region"
+      tabindex="0"
+      :aria-label="ariaLabel"
+    >
+      <q-virtual-scroll
+        type="table"
+        flat
+        square
+        separator="none"
+        class="track-table-virtual"
+        :items-size="rowCount"
+        :items-fn="rowsForRange"
+        :virtual-scroll-item-size="rowHeight"
+        :virtual-scroll-sticky-size-start="38"
+        :table-colspan="6"
+        :scroll-target="scrollArea"
+        @virtual-scroll="emit('virtual-scroll', $event)"
+      >
+        <template #before>
+          <caption class="track-table-caption">{{ ariaLabel }}</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="track-number-column">#</th>
+              <th scope="col" class="track-title-column">标题</th>
+              <th scope="col" class="track-artist-column">歌手</th>
+              <th scope="col" class="track-album-column">专辑</th>
+              <th scope="col" class="track-like-column" title="喜欢功能暂未开放">喜欢</th>
+              <th scope="col" class="track-duration-column">时长</th>
+            </tr>
+          </thead>
+        </template>
+
+        <template #default="{ item: track, index }">
+          <tr
+            v-if="track"
+            :key="trackKey(track, index)"
+            class="track-table-row"
+            :class="{ 'track-table-row--active': isCurrentTrack(track) }"
+            @click="playTrack(track)"
+          >
+            <td class="track-index-cell">
+              <PlayingWave v-if="isCurrentTrack(track)" :playing="player.isPlaying" />
+              <span v-else :class="{ 'track-index--top': isTopRank(track) }">{{ indexLabel(track, index) }}</span>
+            </td>
+            <td>
+              <div class="track-title-cell">
+                <button type="button" class="track-cover-button" :aria-label="`播放 ${track.title}`" @click.stop="playTrack(track)">
+                  <SearchCover :cover="track.cover" />
+                </button>
+                <div class="track-title-copy">
+                  <strong :title="track.title">{{ track.title }}</strong>
+                  <small v-if="track.album" :title="track.album">{{ track.album }}</small>
+                </div>
+              </div>
+            </td>
+            <td class="track-artist-cell" :title="track.artist">{{ track.artist || "未知歌手" }}</td>
+            <td class="track-album-cell" :title="track.album">{{ track.album || "未知专辑" }}</td>
+            <td class="track-like-cell" title="喜欢功能暂未开放">
+              <DesktopIcon name="heart" />
+            </td>
+            <td class="track-duration-cell">{{ formatDuration(track.duration_seconds) }}</td>
+          </tr>
+          <tr v-else :key="`placeholder-${index}`" class="track-table-row track-table-row--placeholder" aria-hidden="true">
+            <td class="track-index-cell"><span class="track-placeholder-index"></span></td>
+            <td>
+              <div class="track-title-cell">
+                <span class="track-placeholder-cover"></span>
+                <span class="track-title-copy">
+                  <span class="track-placeholder-line track-placeholder-line--title"></span>
+                  <span class="track-placeholder-line track-placeholder-line--album"></span>
+                </span>
+              </div>
+            </td>
+            <td class="track-artist-cell"><span class="track-placeholder-line track-placeholder-line--artist"></span></td>
+            <td class="track-album-cell"><span class="track-placeholder-line track-placeholder-line--album"></span></td>
+            <td class="track-like-cell"><span class="track-placeholder-like"></span></td>
+            <td class="track-duration-cell"><span class="track-placeholder-line track-placeholder-line--duration"></span></td>
+          </tr>
+        </template>
+      </q-virtual-scroll>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.track-table {
+  container-type: inline-size;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.track-table-scroll {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.track-table-scroll:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(250, 59, 85, .34);
+}
+.track-table :deep(.q-virtual-scroll),
+.track-table :deep(.q-markup-table),
+.track-table :deep(.q-table__container) {
+  background: transparent;
+  box-shadow: none;
+}
+.track-table :deep(.q-markup-table) {
+  overflow: visible;
+}
+.track-table :deep(.q-virtual-scroll__padding) {
+  background: none;
+}
+.track-table :deep(table) {
+  width: 100%;
+  min-width: 580px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: #c4c4cc;
+  font-size: 12px;
+}
+.track-table-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.track-table :deep(thead th) {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  height: 38px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(18px);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+}
+.track-table :deep(.track-number-column) { width: 50px; text-align: center; }
+.track-table :deep(.track-title-column) { width: 32%; }
+.track-table :deep(.track-artist-column) { width: 17%; }
+.track-table :deep(.track-album-column) { width: 21%; }
+.track-table :deep(.track-like-column) { width: 52px; text-align: center; }
+.track-table :deep(.track-duration-column) { width: 62px; text-align: right; }
+.track-table :deep(.track-table-row) { height: 58px; cursor: pointer; }
+.track-table :deep(.track-table-row td) {
+  height: 58px;
+  padding: 7px 12px;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(255, 255, 255, .045);
+  background: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-table :deep(.track-table-row:hover td) {
+  background: rgba(255, 255, 255, .035);
+}
+.track-table :deep(.track-table-row--active td),
+.track-table :deep(.track-table-row--active:hover td) {
+  background: rgba(250, 59, 85, .09);
+}
+.track-table :deep(.track-table-row--placeholder) {
+  cursor: default;
+}
+.track-table :deep(.track-table-row--placeholder:hover td) {
+  background: transparent;
+}
+.track-table :deep(.track-index-cell) {
+  color: #8d8d99;
+  font-variant-numeric: tabular-nums;
+  font-weight: 620;
+  text-align: center;
+}
+.track-table :deep(.track-index--top) {
+  color: #ff8e9c;
+}
+.track-table :deep(.track-title-cell) {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+.track-table :deep(.track-title-copy) {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.track-table :deep(.track-cover-button) {
+  position: relative;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+.track-table :deep(.track-cover-button:focus-visible) {
+  outline: 2px solid rgba(250, 59, 85, .72);
+  outline-offset: 2px;
+}
+.track-table :deep(.track-cover-button .song-cover) {
+  width: 38px;
+  height: 38px;
+  flex-basis: 38px;
+  border-radius: 7px;
+}
+.track-table :deep(.track-title-copy strong),
+.track-table :deep(.track-title-copy small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-table :deep(.track-title-copy strong) {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 580;
+}
+.track-table :deep(.track-title-copy small) {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.track-table :deep(.track-like-cell) {
+  text-align: center;
+}
+.track-table :deep(.track-like-cell .desktop-icon) {
+  width: 17px;
+  height: 17px;
+  margin: 0 auto;
+  color: var(--muted);
+  stroke-width: 1.6;
+}
+.track-table :deep(.track-duration-cell) {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.track-placeholder-cover,
+.track-placeholder-index,
+.track-placeholder-like,
+.track-placeholder-line {
+  display: block;
+  background: rgba(255, 255, 255, .075);
+  animation: track-placeholder-pulse 1.45s ease-in-out infinite;
+}
+.track-placeholder-cover {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 7px;
+}
+.track-placeholder-index {
+  width: 12px;
+  height: 9px;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+.track-placeholder-like {
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  border-radius: 50%;
+}
+.track-placeholder-line {
+  height: 8px;
+  border-radius: 4px;
+}
+.track-placeholder-line--title { width: min(190px, 70%); }
+.track-placeholder-line--artist { width: 76px; }
+.track-placeholder-line--album { width: min(150px, 70%); }
+.track-placeholder-line--duration {
+  width: 32px;
+  margin-left: auto;
+}
+@keyframes track-placeholder-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+@container (max-width: 579px) {
+  .track-table :deep(table) { min-width: 480px; }
+  .track-table :deep(.track-artist-column),
+  .track-table :deep(.track-artist-cell) { display: none; }
+}
+@container (max-width: 459px) {
+  .track-table :deep(table) { min-width: 340px; }
+  .track-table :deep(.track-title-column) { width: 46%; }
+  .track-table :deep(.track-album-column),
+  .track-table :deep(.track-album-cell) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track-placeholder-cover,
+  .track-placeholder-index,
+  .track-placeholder-like,
+  .track-placeholder-line {
+    animation: none;
+  }
+}
+</style>
