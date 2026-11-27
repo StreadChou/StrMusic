@@ -33,7 +33,7 @@ impl MusicSourceAdapter for MiguAdapter {
     }
 
     fn name(&self) -> &'static str {
-        "咪咕音乐"
+        crate::platform_names::default_display_name(self.id()).unwrap_or("在线音乐")
     }
 
     async fn search(
@@ -58,7 +58,7 @@ impl MusicSourceAdapter for MiguAdapter {
             )
             .await?;
         if body["code"].as_str() != Some("000000") {
-            return Err(SearchError::InvalidResponse("咪咕音乐搜索失败".to_owned()));
+            return Err(SearchError::InvalidResponse("搜索失败".to_owned()));
         }
         if body["songResultData"].is_null() {
             return Ok(SourceSearchResult {
@@ -175,9 +175,7 @@ impl MiguAdapter {
             )
             .await?;
         if body["code"].as_str() != Some("000000") {
-            return Err(SearchError::InvalidResponse(
-                "咪咕音乐歌单搜索失败".to_owned(),
-            ));
+            return Err(SearchError::InvalidResponse("歌单搜索失败".to_owned()));
         }
         let data = &body["songListResultData"];
         if data.is_null() {

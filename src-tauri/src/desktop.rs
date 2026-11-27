@@ -8,6 +8,7 @@ use tauri::{
 mod menu;
 
 const MAIN_WINDOW: &str = "main";
+const TRAY_ID: &str = "main-tray";
 
 fn show_main_window(app: &AppHandle) -> tauri::Result<()> {
     let window = app
@@ -45,7 +46,7 @@ fn setup_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let icon = app
         .default_window_icon()
         .ok_or("missing StrMusic tray icon")?;
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon.clone())
         .tooltip("StrMusic")
         .menu(&menu)
@@ -56,6 +57,17 @@ fn setup_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(app)?;
     Ok(())
+}
+
+pub(crate) fn set_status_bar_lyric(app: &AppHandle, text: &str) -> tauri::Result<()> {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return Ok(());
+    };
+    if text.is_empty() {
+        tray.set_title(None::<&str>)
+    } else {
+        tray.set_title(Some(text))
+    }
 }
 
 pub fn run(builder: Builder<Wry>, mut context: Context<Wry>) -> tauri::Result<()> {

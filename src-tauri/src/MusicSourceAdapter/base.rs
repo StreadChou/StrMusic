@@ -49,7 +49,7 @@ impl SourceAdapterBase {
             .map_err(|error| SearchError::Network(error.without_url().to_string()))?;
         serde_json::from_str(&body)
             .or_else(|_| json5::from_str(&body))
-            .map_err(|_| SearchError::InvalidResponse("酷我歌单数据无法解析".to_owned()))
+            .map_err(|_| SearchError::InvalidResponse("歌单数据无法解析".to_owned()))
     }
 
     async fn read_json(request: RequestBuilder) -> Result<Value, SearchError> {

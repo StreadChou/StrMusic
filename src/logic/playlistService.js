@@ -1,18 +1,13 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { platformDisplayName } from "./settingsStore";
+import { searchPlatforms } from "./searchService";
 
-export const playlistSources = Object.freeze([
-  { id: "kw", label: "酷我" },
-  { id: "kg", label: "酷狗" },
-  { id: "wy", label: "网易云" },
-  { id: "tx", label: "QQ 音乐" },
-  { id: "mg", label: "咪咕" },
-]);
+export const playlistSources = searchPlatforms;
 
 const catalogCache = new Map();
 
 const browserPreviewCatalog = Object.freeze({
   source: "kw",
-  source_name: "酷我音乐",
   sorts: [{ id: "hot", name: "最热" }, { id: "new", name: "最新" }],
   hot_tags: [
     { id: "12-10000", name: "经典" },
@@ -28,12 +23,12 @@ const browserPreviewCatalog = Object.freeze({
     { name: "场景", tags: [{ id: "587-10000", name: "学习" }, { id: "64-10000", name: "夜店" }, { id: "10-10000", name: "运动" }] },
   ],
   items: [
-    { id: "9000001", title: "晚风里的华语精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 32, source: "kw", source_name: "酷我音乐", cover: null, play_count: "12.4万" },
-    { id: "9000002", title: "经典老歌 · 时光放映室", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 48, source: "kw", source_name: "酷我音乐", cover: null, play_count: "8.7万" },
-    { id: "9000003", title: "00后循环歌单", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 26, source: "kw", source_name: "酷我音乐", cover: null, play_count: "6.3万" },
-    { id: "9000004", title: "安静工作 BGM", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 40, source: "kw", source_name: "酷我音乐", cover: null, play_count: "4.8万" },
-    { id: "9000005", title: "英语流行精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 30, source: "kw", source_name: "酷我音乐", cover: null, play_count: "3.9万" },
-    { id: "9000006", title: "夜晚的轻柔旋律", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 36, source: "kw", source_name: "酷我音乐", cover: null, play_count: "2.1万" },
+    { id: "9000001", title: "晚风里的华语精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 32, source: "kw", cover: null, play_count: "12.4万" },
+    { id: "9000002", title: "经典老歌 · 时光放映室", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 48, source: "kw", cover: null, play_count: "8.7万" },
+    { id: "9000003", title: "00后循环歌单", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 26, source: "kw", cover: null, play_count: "6.3万" },
+    { id: "9000004", title: "安静工作 BGM", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 40, source: "kw", cover: null, play_count: "4.8万" },
+    { id: "9000005", title: "英语流行精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 30, source: "kw", cover: null, play_count: "3.9万" },
+    { id: "9000006", title: "夜晚的轻柔旋律", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 36, source: "kw", cover: null, play_count: "2.1万" },
   ],
   page: 1,
   page_size: 24,
@@ -57,13 +52,13 @@ export async function discoverPlaylists({ source = "kw", sort = "hot", tag = "",
       title: tag ? `${item.title} · ${previewTagName}` : item.title,
       id: String(Number(item.id) + tagSeed + index),
       source,
-      source_name: playlistSources.find((entry) => entry.id === source)?.label || source,
+      source_name: platformDisplayName(source, source),
     }));
     return {
       ...browserPreviewCatalog,
       sorts: previewSorts,
       source,
-      source_name: playlistSources.find((item) => item.id === source)?.label || source,
+      source_name: platformDisplayName(source, source),
       items,
       page,
       page_size: pageSize,

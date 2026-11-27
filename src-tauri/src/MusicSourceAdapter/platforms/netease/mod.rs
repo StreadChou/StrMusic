@@ -30,7 +30,7 @@ impl MusicSourceAdapter for NeteaseAdapter {
     }
 
     fn name(&self) -> &'static str {
-        "网易云音乐"
+        crate::platform_names::default_display_name(self.id()).unwrap_or("在线音乐")
     }
 
     async fn search(
@@ -53,9 +53,7 @@ impl MusicSourceAdapter for NeteaseAdapter {
             )
             .await?;
         if body["code"].as_u64() != Some(200) {
-            return Err(SearchError::InvalidResponse(
-                "网易云音乐搜索失败".to_owned(),
-            ));
+            return Err(SearchError::InvalidResponse("搜索失败".to_owned()));
         }
         let (total, rows) = search_rows(&body["result"], "songCount", "songs")?;
         let items = rows
@@ -110,9 +108,7 @@ impl MusicSourceAdapter for NeteaseAdapter {
             )
             .await?;
         if body["code"].as_u64() != Some(200) {
-            return Err(SearchError::InvalidResponse(
-                "网易云音乐歌单搜索失败".to_owned(),
-            ));
+            return Err(SearchError::InvalidResponse("歌单搜索失败".to_owned()));
         }
         let result = &body["result"];
         let total = value_u32(&result["playlistCount"]);

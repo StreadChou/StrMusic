@@ -1,6 +1,8 @@
 use crate::storage::{AppSettings, AppStorage, UpdateAppSettingsRequest};
 use tauri::{AppHandle, State};
 
+const MAX_STATUS_BAR_LYRIC_CHARS: usize = 160;
+
 #[tauri::command]
 pub fn get_app_settings(storage: State<'_, AppStorage>) -> Result<AppSettings, String> {
     storage
@@ -21,5 +23,31 @@ pub fn update_app_settings(
     if let Err(error) = crate::desktop::apply_app_locale(&_app, &settings.locale) {
         eprintln!("failed to update the application menu locale: {error}");
     }
+    #[cfg(desktop)]
+    if !settings.lyrics.status_bar
+        && let Err(error) = crate::desktop::set_status_bar_lyric(&_app, "")
+    {
+        eprintln!("failed to clear the status bar lyric: {error}");
+    }
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn set_status_bar_lyric(app: AppHandle, text: String) -> Result<(), String> {
+    let text = text.trim();
+    if text.chars().count() > MAX_STATUS_BAR_LYRIC_CHARS {
+        return Err("菜单栏歌词过长".to_owned());
+    }
+    if text.chars().any(char::is_control) {
+        return Err("菜单栏歌词包含无效字符".to_owned());
+    }
+    #[cfg(desktop)]
+    {
+        crate::desktop::set_status_bar_lyric(&app, text).map_err(|error| error.to_string())
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(())
+    }
 }

@@ -30,7 +30,7 @@ impl MusicSourceAdapter for QqAdapter {
     }
 
     fn name(&self) -> &'static str {
-        "QQ 音乐"
+        crate::platform_names::default_display_name(self.id()).unwrap_or("在线音乐")
     }
 
     async fn search(
@@ -53,7 +53,7 @@ impl MusicSourceAdapter for QqAdapter {
             )
             .await?;
         if body["code"].as_u64() != Some(0) {
-            return Err(SearchError::InvalidResponse("QQ 音乐搜索失败".to_owned()));
+            return Err(SearchError::InvalidResponse("搜索失败".to_owned()));
         }
         let (total, rows) = search_rows(&body["data"]["song"], "totalnum", "list")?;
         let items = rows
@@ -129,9 +129,7 @@ impl MusicSourceAdapter for QqAdapter {
             )
             .await?;
         if body["code"].as_u64() != Some(0) {
-            return Err(SearchError::InvalidResponse(
-                "QQ 音乐歌单搜索失败".to_owned(),
-            ));
+            return Err(SearchError::InvalidResponse("歌单搜索失败".to_owned()));
         }
         let data = &body["data"];
         let total = value_u32(&data["sum"]);

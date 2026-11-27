@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from "vue";
 import { usePlayerStore } from "../../../logic/playerStore";
+import { platformDisplayName } from "../../../logic/settingsStore";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
 import DesktopIcon from "./DesktopIcon.vue";
 import PlayingWave from "./PlayingWave.vue";
@@ -27,10 +28,13 @@ let likeErrorTimer = 0;
 const rowCount = computed(() => Math.max(Number(props.total) || 0, props.rows.length));
 
 function trackWithSource(track) {
+  const source = track.source || props.source;
   return {
     ...track,
-    ...(track.source || props.source ? { source: track.source || props.source } : {}),
-    ...(track.source_name || props.sourceName ? { source_name: track.source_name || props.sourceName } : {}),
+    ...(source ? { source } : {}),
+    ...(source ? {
+      source_name: platformDisplayName(source, track.source_name || props.sourceName),
+    } : {}),
   };
 }
 

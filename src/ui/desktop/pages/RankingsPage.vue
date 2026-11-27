@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
 import { usePlayerStore } from "../../../logic/playerStore";
+import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
 import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
@@ -35,7 +36,7 @@ const compactFormatter = new Intl.NumberFormat("zh-CN", {
 });
 
 const currentSourceLabel = computed(
-  () => searchPlatforms.find((platform) => platform.id === source.value)?.label || source.value,
+  () => platformDisplayName(source.value, source.value),
 );
 const displayTotal = computed(() => total.value || selectedBoard.value?.track_count || 0);
 const virtualTotal = computed(

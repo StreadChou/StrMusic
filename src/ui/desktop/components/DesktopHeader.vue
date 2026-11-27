@@ -2,9 +2,14 @@
 import SearchField from "./SearchField.vue";
 import DesktopIcon from "./DesktopIcon.vue";
 
-const emit = defineEmits(["search", "back", "forward"]);
+const emit = defineEmits(["search", "back", "forward", "window-action"]);
 const query = defineModel({ type: String, required: true });
-defineProps({ canGoBack: Boolean, canGoForward: Boolean });
+defineProps({
+  canGoBack: Boolean,
+  canGoForward: Boolean,
+  native: Boolean,
+  maximized: Boolean,
+});
 </script>
 
 <template>
@@ -18,5 +23,10 @@ defineProps({ canGoBack: Boolean, canGoForward: Boolean });
       </button>
     </nav>
     <SearchField v-model="query" compact class="desktop-header-search" @search="emit('search', $event)" />
+    <div v-if="native" class="window-controls desktop-header-window-controls" aria-label="窗口控制">
+      <button class="window-control close" type="button" aria-label="关闭窗口，后台运行" title="关闭窗口，后台运行" @click="emit('window-action', 'close')"></button>
+      <button class="window-control minimize" type="button" aria-label="最小化窗口" title="最小化窗口" @click="emit('window-action', 'minimize')"></button>
+      <button class="window-control maximize" type="button" :aria-label="maximized ? '还原窗口' : '最大化窗口'" :title="maximized ? '还原窗口' : '最大化窗口'" @click="emit('window-action', 'maximize')"></button>
+    </div>
   </header>
 </template>

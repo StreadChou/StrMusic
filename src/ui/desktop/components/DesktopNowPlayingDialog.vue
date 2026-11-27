@@ -1,7 +1,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { loadTrackLyrics } from "../../../logic/lyricsService";
+import {
+  buildLyricDisplayLines,
+  findActiveLyricLineIndex,
+} from "../../../logic/lyricDisplayService";
+import { loadTrackLyrics, normalizeLyricLines } from "../../../logic/lyricsService";
 import { loadSearchCover } from "../../../logic/searchService";
+import { platformDisplayName, useSettingsStore } from "../../../logic/settingsStore";
 import { loadTrackCover } from "../../../logic/trackCoverService";
 import DesktopIcon from "./DesktopIcon.vue";
 import DesktopPlayerBar from "./DesktopPlayerBar.vue";
@@ -14,6 +19,7 @@ const props = defineProps({
   ready: Boolean,
 });
 const emit = defineEmits(["close", "window-action"]);
+const settings = useSettingsStore();
 
 const defaultBackdrop = `${import.meta.env.BASE_URL}background.webp`;
 const dialogRoot = ref(null);
@@ -37,8 +43,17 @@ let manualScrollTimer = 0;
 let manualScrollUntil = 0;
 
 const track = computed(() => props.player.currentTrack || null);
+const displayLyricLines = computed(() =>
+  buildLyricDisplayLines(lyricLines.value, settings.lyrics),
+);
+const currentPositionMs = computed(
+  () => Math.max(0, Number(props.player.positionSeconds) || 0) * 1000 + 40,
+);
 const sourceLabel = computed(
-  () => lyricsSource.value || track.value?.source_name || track.value?.source || "在线音乐",
+  () => platformDisplayName(
+    track.value?.source,
+    lyricsSource.value || track.value?.source_name || "在线音乐",
+  ),
 );
 const playbackMeta = computed(() => {
   if (props.player.isLoading) return "正在解析播放地址…";
@@ -103,16 +118,6 @@ function closeDialog() {
   emit("close");
 }
 
-function normalizeLines(lines) {
-  return (Array.isArray(lines) ? lines : [])
-    .map((line) => ({
-      timeMs: Math.max(0, Number(line?.timeMs) || 0),
-      text: String(line?.text || "").trim(),
-    }))
-    .filter((line) => line.text)
-    .sort((left, right) => left.timeMs - right.timeMs);
-}
-
 async function fetchCoverArt() {
   const requestId = ++coverRequestId;
   const identity = trackIdentity.value;
@@ -155,7 +160,7 @@ async function fetchLyrics() {
   try {
     const result = await loadTrackLyrics(current);
     if (requestId !== lyricRequestId) return;
-    lyricLines.value = normalizeLines(result.lines);
+    lyricLines.value = normalizeLyricLines(result.lines);
     lyricsSource.value = result.sourceName || "";
     lyricsStatus.value = lyricLines.value.length ? "ready" : "empty";
     await nextTick();
@@ -167,29 +172,37 @@ async function fetchLyrics() {
   }
 }
 
-function findActiveLine(positionMs) {
-  const lines = lyricLines.value;
-  let low = 0;
-  let high = lines.length - 1;
-  let result = -1;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    if (lines[middle].timeMs <= positionMs) {
-      result = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return result;
-}
-
 function updateActiveLine({ scroll = false, instant = false } = {}) {
-  const positionMs = Math.max(0, Number(props.player.positionSeconds) || 0) * 1000 + 40;
-  const nextIndex = findActiveLine(positionMs);
+  const nextIndex = findActiveLyricLineIndex(
+    displayLyricLines.value,
+    currentPositionMs.value,
+  );
   const changed = activeLineIndex.value !== nextIndex;
   activeLineIndex.value = nextIndex;
   if (scroll && (changed || instant)) scrollToActiveLine({ instant });
+}
+
+function showKaraokeLine(index) {
+  return (
+    settings.lyrics.karaoke
+    && index === activeLineIndex.value
+    && displayLyricLines.value[index]?.words.length > 0
+  );
+}
+
+function wordState(word) {
+  if (currentPositionMs.value >= word.timeMs + word.durationMs) return "is-sung";
+  if (currentPositionMs.value >= word.timeMs) return "is-singing";
+  return "is-pending";
+}
+
+function wordStyle(word) {
+  if (currentPositionMs.value < word.timeMs || word.durationMs <= 0) return undefined;
+  const progress = Math.min(
+    1,
+    (currentPositionMs.value - word.timeMs) / word.durationMs,
+  );
+  return { "--word-progress": `${Math.round(progress * 100)}%` };
 }
 
 function scrollToActiveLine({ instant = false } = {}) {
@@ -236,7 +249,7 @@ watch(trackIdentity, () => {
 }, { immediate: true });
 
 watch(
-  () => [props.player.positionSeconds, lyricLines.value],
+  () => [props.player.positionSeconds, displayLyricLines.value],
   () => updateActiveLine(),
   { flush: "post" },
 );
@@ -365,7 +378,7 @@ onBeforeUnmount(() => {
           >
             <div class="now-playing-lyric-spacer" aria-hidden="true"></div>
             <button
-              v-for="(line, index) in lyricLines"
+              v-for="(line, index) in displayLyricLines"
               :key="`${line.timeMs}-${index}`"
               :ref="(element) => setLineElement(element, index)"
               type="button"
@@ -380,7 +393,26 @@ onBeforeUnmount(() => {
               :title="`跳转到 ${Math.floor(line.timeMs / 60000)}:${String(Math.floor(line.timeMs / 1000) % 60).padStart(2, '0')}`"
               @click="seekToLine(line)"
             >
-              {{ line.text }}
+              <span class="now-playing-lyric-main">
+                <template v-if="showKaraokeLine(index)">
+                  <span
+                    v-for="(word, wordIndex) in line.words"
+                    :key="`${word.timeMs}-${wordIndex}`"
+                    class="now-playing-lyric-word"
+                    :class="wordState(word)"
+                    :style="wordStyle(word)"
+                  >{{ word.text }}</span>
+                </template>
+                <template v-else>{{ line.text }}</template>
+              </span>
+              <span v-if="line.extras.length" class="now-playing-lyric-extras">
+                <span
+                  v-for="(extra, extraIndex) in line.extras"
+                  :key="`${extra.kind}-${extraIndex}`"
+                  class="now-playing-lyric-extra"
+                  :class="`now-playing-lyric-extra--${extra.kind}`"
+                >{{ extra.text }}</span>
+              </span>
             </button>
             <div class="now-playing-lyric-spacer" aria-hidden="true"></div>
           </div>
@@ -477,7 +509,7 @@ onBeforeUnmount(() => {
   gap: 14px;
 }
 .now-playing-window-controls .window-controls {
-  gap: 8px;
+  gap: var(--window-controls-gap, 8px);
 }
 .now-playing-collapse {
   display: grid;
@@ -663,8 +695,10 @@ onBeforeUnmount(() => {
   min-height: 120px;
 }
 .now-playing-lyric-line {
-  display: block;
+  display: flex;
   width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
   margin: 0;
   padding: 9px 0;
   border: 0;
@@ -678,6 +712,53 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   cursor: pointer;
   transition: color 260ms ease, font-size 260ms ease, opacity 260ms ease, transform 260ms ease;
+}
+.now-playing-lyric-main {
+  display: block;
+  width: 100%;
+}
+.now-playing-lyric-word {
+  color: transparent;
+  background-color: rgba(255, 255, 255, .34);
+  background-image: linear-gradient(90deg, #fff, #fff);
+  background-repeat: no-repeat;
+  background-size: 0 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  transition: background-size 140ms linear;
+}
+.now-playing-lyric-word.is-sung {
+  background-size: 100% 100%;
+}
+.now-playing-lyric-word.is-singing {
+  background-size: var(--word-progress, 0%) 100%;
+}
+.now-playing-lyric-extras {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  color: rgba(255, 255, 255, .34);
+  font-size: clamp(10px, .78vw, 12px);
+  font-weight: 450;
+  letter-spacing: 0;
+  line-height: 1.45;
+  transition: color 260ms ease;
+}
+.now-playing-lyric-extra {
+  display: block;
+  width: 100%;
+}
+.now-playing-lyric-extra--romanization {
+  font-style: italic;
+}
+.now-playing-lyric-line.is-active .now-playing-lyric-extras {
+  color: rgba(255, 255, 255, .66);
+}
+.now-playing-lyric-line.is-past .now-playing-lyric-extras {
+  color: rgba(255, 255, 255, .18);
 }
 .now-playing-lyric-line:hover {
   color: rgba(255, 255, 255, 0.78);

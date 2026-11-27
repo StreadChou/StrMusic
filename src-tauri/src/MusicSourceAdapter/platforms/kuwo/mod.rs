@@ -26,7 +26,7 @@ impl MusicSourceAdapter for KuwoAdapter {
         "kw"
     }
     fn name(&self) -> &'static str {
-        "酷我音乐"
+        crate::platform_names::default_display_name(self.id()).unwrap_or("在线音乐")
     }
     async fn search(
         &self,
@@ -58,7 +58,7 @@ impl MusicSourceAdapter for KuwoAdapter {
         }
         let list = body["abslist"]
             .as_array()
-            .ok_or_else(|| SearchError::InvalidResponse("缺少酷我歌曲列表".to_string()))?;
+            .ok_or_else(|| SearchError::InvalidResponse("缺少歌曲列表".to_string()))?;
         let items = list
             .iter()
             .filter_map(|item| {

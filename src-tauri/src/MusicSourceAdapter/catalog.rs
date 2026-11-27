@@ -236,7 +236,7 @@ async fn kuwo(
                     description: text(row, &["desc"]).unwrap_or_default(),
                     song_count: 0,
                     source: "kw".to_owned(),
-                    source_name: "酷我音乐".to_owned(),
+                    source_name: "小莪音乐".to_owned(),
                     cover: image(row, &["img", "pc_new_focus"]),
                     play_count: None,
                 })
@@ -248,7 +248,7 @@ async fn kuwo(
                 .filter_map(|row| {
                     item(
                         "kw",
-                        "酷我音乐",
+                        "小莪音乐",
                         row,
                         &["id"],
                         &["name"],
@@ -263,7 +263,7 @@ async fn kuwo(
     };
     Ok(catalog(
         "kw",
-        "酷我音乐",
+        "小莪音乐",
         vec![sort_item("hot", "最热"), sort_item("new", "最新")],
         groups,
         hot_tags,
@@ -327,7 +327,7 @@ async fn kugou(
         .filter_map(|row| {
             item(
                 "kg",
-                "酷狗音乐",
+                "小枸音乐",
                 row,
                 &["specialid"],
                 &["specialname"],
@@ -341,7 +341,7 @@ async fn kugou(
     let total = value_u32(&info["data"]["params"]["total"]).max(items.len() as u32);
     Ok(catalog(
         "kg",
-        "酷狗音乐",
+        "小枸音乐",
         vec![
             sort_item("5", "推荐"),
             sort_item("6", "最热"),
@@ -416,7 +416,7 @@ async fn netease(
                     description: text(row, &["description"]).unwrap_or_default(),
                     song_count: value_u32(&row["trackCount"]),
                     source: "wy".to_owned(),
-                    source_name: "网易云音乐".to_owned(),
+                    source_name: "某某云音乐".to_owned(),
                     cover: image(row, &["coverImgUrl"]),
                     play_count: text(row, &["playCount"]),
                 })
@@ -425,7 +425,7 @@ async fn netease(
     });
     Ok(catalog(
         "wy",
-        "网易云音乐",
+        "某某云音乐",
         vec![sort_item("hot", "最热")],
         groups,
         hot_tags,
@@ -492,7 +492,7 @@ async fn qq(
                     description: text(basic, &["desc"]).unwrap_or_default(),
                     song_count: value_u32(&basic["song_cnt"]),
                     source: "tx".to_owned(),
-                    source_name: "QQ 音乐".to_owned(),
+                    source_name: "ICQ音乐".to_owned(),
                     cover: image(&basic["cover"], &["medium_url", "default_url"]),
                     play_count: text(basic, &["play_cnt"]),
                 })
@@ -501,7 +501,7 @@ async fn qq(
     });
     Ok(catalog(
         "tx",
-        "QQ 音乐",
+        "ICQ音乐",
         vec![
             sort_item("-1", "推荐"),
             sort_item("3", "最热"),
@@ -585,7 +585,7 @@ async fn migu(
                 description: String::new(),
                 song_count: 0,
                 source: "mg".to_owned(),
-                source_name: "咪咕音乐".to_owned(),
+                source_name: "小沽音乐".to_owned(),
                 cover: image(row, &["imageUrl", "img"]),
                 play_count: row["barList"]
                     .as_array()
@@ -597,7 +597,7 @@ async fn migu(
     let total = items.len() as u32;
     Ok(catalog(
         "mg",
-        "咪咕音乐",
+        "小沽音乐",
         vec![sort_item("recommend", "推荐")],
         groups,
         hot_tags,

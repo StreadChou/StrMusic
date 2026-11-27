@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
-import { playlistSources } from "./playlistService";
+import { platformDisplayName } from "./settingsStore";
 import {
   createUserPlaylist,
   deleteUserPlaylist,
@@ -40,10 +40,7 @@ const visibleLikedPlaylist = computed(() => likedPlaylist.value || fallbackLiked
 const likedTrackKeys = computed(() => new Set(likedTracks.value.map(trackKey)));
 
 function sourceLabel(providerId) {
-  return (
-    playlistSources.find((source) => source.id === providerId)?.label
-    || providerId
-  );
+  return platformDisplayName(providerId, providerId);
 }
 
 function normalizePlaylist(playlist) {

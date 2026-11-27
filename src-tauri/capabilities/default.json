@@ -22,6 +22,7 @@
     "allow-remove-favorite-playlist",
     "allow-get-app-settings",
     "allow-update-app-settings",
+    "allow-set-status-bar-lyric",
     "allow-get-user-library",
     "allow-get-user-playlist",
     "allow-create-user-playlist",

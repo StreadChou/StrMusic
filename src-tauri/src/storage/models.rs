@@ -1,16 +1,23 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub locale: String,
+    pub platform_names: BTreeMap<String, String>,
+    pub window_control_style: Option<WindowControlStyle>,
+    pub lyrics: LyricSettings,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             locale: crate::locale::DEFAULT_LOCALE.to_owned(),
+            platform_names: crate::platform_names::default_display_names(),
+            window_control_style: None,
+            lyrics: LyricSettings::default(),
         }
     }
 }
@@ -19,6 +26,42 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAppSettingsRequest {
     pub locale: Option<String>,
+    pub platform_names: Option<BTreeMap<String, String>>,
+    pub window_control_style: Option<WindowControlStyle>,
+    pub lyrics: Option<LyricSettings>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowControlStyle {
+    Windows,
+    Macos,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LyricSettings {
+    pub show_translation: bool,
+    pub show_romanization: bool,
+    pub swap_translation_and_romanization: bool,
+    pub karaoke: bool,
+    pub playback_traditional: bool,
+    pub download_traditional: bool,
+    pub status_bar: bool,
+}
+
+impl Default for LyricSettings {
+    fn default() -> Self {
+        Self {
+            show_translation: true,
+            show_romanization: false,
+            swap_translation_and_romanization: false,
+            karaoke: false,
+            playback_traditional: false,
+            download_traditional: false,
+            status_bar: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

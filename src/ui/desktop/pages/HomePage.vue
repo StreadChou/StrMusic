@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { usePlayerStore } from "../../../logic/playerStore";
-import { discoverPlaylists, playlistSources } from "../../../logic/playlistService";
+import { discoverPlaylists } from "../../../logic/playlistService";
 import { loadSearchCover, defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
+import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
@@ -126,9 +127,10 @@ const featureNotesForToday = computed(
 
 const featureSourceLabel = computed(() => {
   const sourceId = feature.value?.source;
-  return playlistSources.find((source) => source.id === sourceId)?.label
-    || feature.value?.source_name
-    || "精选歌单";
+  return platformDisplayName(
+    sourceId,
+    feature.value?.source_name || "精选歌单",
+  );
 });
 
 const featureMeta = computed(() => {
@@ -242,9 +244,7 @@ function startLikedMix() {
 }
 
 function sourceNameFor(sourceId) {
-  return playlistSources.find((source) => source.id === sourceId)?.label
-    || searchPlatforms.find((platform) => platform.id === sourceId)?.label
-    || sourceId;
+  return platformDisplayName(sourceId, sourceId);
 }
 
 function playChartTrack(track) {

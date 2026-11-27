@@ -27,7 +27,7 @@ const emit = defineEmits([
 <template>
   <aside class="desktop-sidebar">
     <div class="sidebar-windowbar" data-tauri-drag-region>
-      <div v-if="native" class="window-controls" data-tauri-drag-region>
+      <div v-if="native" class="window-controls sidebar-window-controls" data-tauri-drag-region>
         <button class="window-control close" type="button" aria-label="关闭窗口，后台运行" title="关闭窗口，后台运行" @click="emit('window-action', 'close')"></button>
         <button class="window-control minimize" type="button" aria-label="最小化窗口" title="最小化窗口" @click="emit('window-action', 'minimize')"></button>
         <button class="window-control maximize" type="button" :aria-label="maximized ? '还原窗口' : '最大化窗口'" :title="maximized ? '还原窗口' : '最大化窗口'" @click="emit('window-action', 'maximize')"></button>

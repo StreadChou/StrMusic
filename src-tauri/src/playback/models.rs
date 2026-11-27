@@ -155,7 +155,7 @@ pub fn validate_request(
             .and_then(|playback| playback.hash.as_ref())
             .is_none()
     {
-        return Err("酷狗曲目缺少播放 hash，请刷新曲目后重试".to_owned());
+        return Err("当前曲目缺少播放 hash，请刷新曲目后重试".to_owned());
     }
     Ok(ValidatedPlaybackRequest {
         source,

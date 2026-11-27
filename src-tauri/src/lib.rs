@@ -4,6 +4,7 @@ mod app_settings;
 #[cfg(desktop)]
 mod desktop;
 mod locale;
+mod platform_names;
 mod playback;
 mod storage;
 
@@ -27,6 +28,7 @@ pub fn run() {
             storage::command::remove_favorite_playlist,
             app_settings::get_app_settings,
             app_settings::update_app_settings,
+            app_settings::set_status_bar_lyric,
             storage::command::get_user_library,
             storage::command::get_user_playlist,
             storage::command::create_user_playlist,

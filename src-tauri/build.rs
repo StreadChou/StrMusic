@@ -15,6 +15,7 @@ fn main() {
         "remove_favorite_playlist",
         "get_app_settings",
         "update_app_settings",
+        "set_status_bar_lyric",
         "get_user_library",
         "get_user_playlist",
         "create_user_playlist",
