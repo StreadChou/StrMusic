@@ -62,3 +62,43 @@ CREATE TABLE IF NOT EXISTS music_sources (
 -- 列表始终按用户排序读取，组合索引同时为顺序调整后的稳定结果提供支持。
 CREATE INDEX IF NOT EXISTS idx_music_sources_order
     ON music_sources (sort_order ASC, id ASC);
+
+-- 用户歌单；“我喜欢的音乐”作为 kind=liked 的唯一系统歌单与普通歌单共用结构。
+CREATE TABLE IF NOT EXISTS user_playlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('liked', 'custom')),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    cover_mode TEXT NOT NULL DEFAULT 'auto' CHECK (cover_mode IN ('auto', 'track', 'custom')),
+    cover_track_id INTEGER,
+    custom_cover_data TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_playlists_liked
+    ON user_playlists (kind)
+    WHERE kind = 'liked';
+
+CREATE INDEX IF NOT EXISTS idx_user_playlists_created_at
+    ON user_playlists (created_at DESC, id DESC);
+
+-- 歌单曲目保存完整播放元数据快照，离线时仍可展示并尝试按音乐源解析播放地址。
+CREATE TABLE IF NOT EXISTS user_playlist_tracks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    playlist_id INTEGER NOT NULL REFERENCES user_playlists(id) ON DELETE CASCADE,
+    provider_id TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL DEFAULT '',
+    album TEXT NOT NULL DEFAULT '',
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
+    cover_ref TEXT,
+    playback_ref TEXT,
+    added_at INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (playlist_id, provider_id, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_playlist_tracks_order
+    ON user_playlist_tracks (playlist_id, sort_order ASC, id ASC);

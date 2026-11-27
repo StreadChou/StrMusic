@@ -84,3 +84,8 @@ export async function discoverPlaylists({ source = "kw", sort = "hot", tag = "",
 export function clearPlaylistCatalogCache() {
   catalogCache.clear();
 }
+
+export async function loadAllPlaylistTracks(source, id) {
+  if (!isTauri()) throw new Error("请在桌面应用中 Fork 歌单");
+  return invoke("load_all_playlist_tracks", { source, id });
+}

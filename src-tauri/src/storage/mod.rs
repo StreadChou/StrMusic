@@ -87,6 +87,90 @@ pub mod command {
     }
 
     #[tauri::command]
+    pub fn get_user_library(storage: State<'_, AppStorage>) -> Result<UserLibrary, String> {
+        storage.database().user_library().map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn get_user_playlist(
+        request: GetUserPlaylistRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<UserPlaylistDetail, String> {
+        storage.database().user_playlist(request.id).map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn create_user_playlist(
+        request: CreateUserPlaylistRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<UserPlaylist, String> {
+        storage
+            .database()
+            .create_user_playlist(request)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn update_user_playlist(
+        request: UpdateUserPlaylistRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<UserPlaylist, String> {
+        storage
+            .database()
+            .update_user_playlist(request)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn set_user_playlist_cover(
+        request: SetUserPlaylistCoverRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<UserPlaylist, String> {
+        storage
+            .database()
+            .set_user_playlist_cover(request)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn delete_user_playlist(
+        request: DeleteUserPlaylistRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<(), String> {
+        storage
+            .database()
+            .delete_user_playlist(request.id)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn toggle_liked_track(
+        request: ToggleLikedTrackRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<ToggleLikedTrackResult, String> {
+        storage
+            .database()
+            .toggle_liked_track(request)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub async fn fork_user_playlist(
+        app: AppHandle,
+        request: ForkUserPlaylistRequest,
+    ) -> Result<UserPlaylistDetail, String> {
+        tauri::async_runtime::spawn_blocking(move || {
+            let storage = app.state::<AppStorage>();
+            storage
+                .database()
+                .fork_user_playlist(request)
+                .map_err(error)
+        })
+        .await
+        .map_err(|cause| format!("保存 Fork 歌单失败: {cause}"))?
+    }
+
+    #[tauri::command]
     pub fn write_user_file(
         namespace: String,
         key: String,

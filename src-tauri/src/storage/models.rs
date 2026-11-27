@@ -139,3 +139,151 @@ pub struct RemoveFavoritePlaylistRequest {
     pub provider_id: String,
     pub remote_id: String,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserPlaylistKind {
+    Liked,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistCoverMode {
+    Auto,
+    Track,
+    Custom,
+}
+
+impl PlaylistCoverMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Track => "track",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserPlaylist {
+    pub id: i64,
+    pub kind: UserPlaylistKind,
+    pub title: String,
+    pub description: String,
+    pub track_count: u32,
+    pub cover_mode: PlaylistCoverMode,
+    pub cover_track_id: Option<i64>,
+    pub cover: Option<Value>,
+    pub custom_cover_data: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserTrack {
+    pub id: i64,
+    pub provider_id: String,
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_seconds: u32,
+    pub cover: Option<Value>,
+    pub playback: Option<Value>,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserPlaylistDetail {
+    pub playlist: UserPlaylist,
+    pub tracks: Vec<UserTrack>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserLibrary {
+    pub liked_playlist: UserPlaylist,
+    pub liked_tracks: Vec<UserTrack>,
+    pub playlists: Vec<UserPlaylist>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserTrackInput {
+    pub provider_id: String,
+    pub track_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub duration_seconds: u32,
+    pub cover: Option<Value>,
+    pub playback: Option<Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetUserPlaylistRequest {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserPlaylistRequest {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUserPlaylistRequest {
+    pub id: i64,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetUserPlaylistCoverRequest {
+    pub id: i64,
+    pub cover_mode: PlaylistCoverMode,
+    pub cover_track_id: Option<i64>,
+    pub custom_cover_data: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteUserPlaylistRequest {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToggleLikedTrackRequest {
+    pub track: UserTrackInput,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToggleLikedTrackResult {
+    pub liked: bool,
+    pub playlist: UserPlaylist,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkUserPlaylistRequest {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub custom_cover_data: Option<String>,
+    pub tracks: Vec<UserTrackInput>,
+}

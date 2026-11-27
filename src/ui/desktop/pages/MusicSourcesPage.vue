@@ -37,6 +37,7 @@ function notify(message, type = "positive") {
   window.Quasar.Notify.create({
     message,
     type,
+    icon: false,
     position: "top-right",
     timeout: type === "negative" ? 4200 : 2500,
     progress: true,

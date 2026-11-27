@@ -1,22 +1,34 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { useDesktopWindow } from "./useDesktopWindow";
 import { usePlayerStore } from "../../logic/playerStore";
 import { defaultSearchSource, defaultSearchType, loadSearchCover, searchPlatforms } from "../../logic/searchService";
 import { discoverPlaylists } from "../../logic/playlistService";
 import { favoriteToPlaylist, loadFavoritePlaylists, useFavoritePlaylists } from "../../logic/favoritePlaylistStore";
+import { useUserLibrary } from "../../logic/userLibraryStore";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopHeader from "./components/DesktopHeader.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
+import UserPlaylistEditDialog from "./components/UserPlaylistEditDialog.vue";
 import HomePage from "./pages/HomePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
 import PlaylistPage from "./pages/PlaylistPage.vue";
 import PlaylistHubPage from "./pages/PlaylistHubPage.vue";
 import RankingsPage from "./pages/RankingsPage.vue";
 import MusicSourcesPage from "./pages/MusicSourcesPage.vue";
+import UserLibraryPage from "./pages/UserLibraryPage.vue";
+import UserPlaylistPage from "./pages/UserPlaylistPage.vue";
 
 const player = usePlayerStore();
 const { visibleFavorites } = useFavoritePlaylists();
+const userLibrary = useUserLibrary();
+const {
+  likedPlaylist,
+  playlists: userPlaylists,
+  loading: userLibraryLoading,
+  loaded: userLibraryLoaded,
+  error: userLibraryError,
+} = userLibrary;
 const { native, maximized, fullscreen, windowAction } = useDesktopWindow();
 const activeNav = ref("home");
 const drawerOpen = ref(true);
@@ -26,20 +38,36 @@ const canGoBack = ref(false);
 const canGoForward = ref(false);
 const pageStyle = () => ({ minHeight: 0 });
 const playlist = ref(null);
+const libraryDetail = ref(null);
 const coverImage = ref(null);
 const backdropCover = ref(null);
 const defaultBackdrop = `${import.meta.env.BASE_URL}background.webp`;
-watch(playlist, async (current, _, onCleanup) => {
+const createOpen = ref(false);
+const createBusy = ref(false);
+const createError = ref("");
+const activeUserPlaylist = computed(() => {
+  if (libraryDetail.value?.kind === "liked") return likedPlaylist.value;
+  if (libraryDetail.value?.kind === "custom") {
+    return userLibrary.getCachedUserPlaylist(libraryDetail.value.id);
+  }
+  return null;
+});
+watch([playlist, activeUserPlaylist], async ([current, currentUser], _, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
   coverImage.value = null;
-  if (!current?.cover) {
+  if (currentUser?.customCoverData) {
+    backdropCover.value = currentUser.customCoverData;
+    return;
+  }
+  const cover = current?.cover || currentUser?.cover;
+  if (!cover) {
     backdropCover.value = null;
     return;
   }
   let image = null;
   try {
-    image = await loadSearchCover(current.cover);
+    image = await loadSearchCover(cover);
     if (active && image) {
       const preview = new Image();
       preview.src = image;
@@ -49,7 +77,7 @@ watch(playlist, async (current, _, onCleanup) => {
     image = null;
   }
   if (active) {
-    coverImage.value = image;
+    if (current) coverImage.value = image;
     backdropCover.value = image;
   }
 }, { flush: "sync" });
@@ -64,10 +92,24 @@ function syncRoute() {
     const [, source, id] = detail;
     const saved = state?.playlist;
     playlist.value = saved?.source === source && saved.id === id ? saved : { source, id, title: "歌单详情" };
+    libraryDetail.value = null;
     activeNav.value = "playlist-detail";
     return;
   }
   playlist.value = null;
+  const likedDetail = path === "/library/liked";
+  const userDetail = /^\/library\/playlist\/(\d{1,20})$/.exec(path);
+  if (likedDetail) {
+    libraryDetail.value = { kind: "liked" };
+    activeNav.value = "library";
+    return;
+  }
+  if (userDetail) {
+    libraryDetail.value = { kind: "custom", id: Number(userDetail[1]) };
+    activeNav.value = "library";
+    return;
+  }
+  libraryDetail.value = null;
   if (path === "/search") {
     const params = new URLSearchParams(queryString);
     const saved = state?.search;
@@ -106,6 +148,48 @@ function openPlaylist(item) {
 function openFavoritePlaylist(favorite) {
   openPlaylist(favoriteToPlaylist(favorite));
 }
+function openLikedPlaylist() {
+  navigate("#/library/liked");
+}
+function openUserPlaylist(item) {
+  navigate(`#/library/playlist/${Number(item.id)}`);
+}
+function openLibrary() {
+  navigate("#/library");
+}
+function openCreatePlaylist() {
+  createError.value = "";
+  createOpen.value = true;
+}
+function closeCreatePlaylist() {
+  if (createBusy.value) return;
+  createOpen.value = false;
+  createError.value = "";
+}
+async function submitCreatePlaylist(values) {
+  createBusy.value = true;
+  createError.value = "";
+  try {
+    const created = await userLibrary.createPlaylist(values);
+    createOpen.value = false;
+    window.Quasar?.Notify?.create({
+      message: `已创建「${created.title}」`,
+      type: "positive",
+      icon: false,
+      position: "top-right",
+      timeout: 2400,
+      progress: true,
+    });
+    openUserPlaylist(created);
+  } catch (cause) {
+    createError.value = String(cause?.message || cause || "创建歌单失败");
+  } finally {
+    createBusy.value = false;
+  }
+}
+function openEmptySearch() {
+  navigate("#/search");
+}
 function openSearch(query, source = searchRoute.value.source || defaultSearchSource, searchType = searchRoute.value.searchType || defaultSearchType) {
   const search = { query, source, searchType };
   if (activeNav.value === "search") {
@@ -118,6 +202,7 @@ function openSearch(query, source = searchRoute.value.source || defaultSearchSou
 }
 onMounted(() => {
   void loadFavoritePlaylists().catch(() => {});
+  void userLibrary.loadUserLibrary().catch(() => {});
   void discoverPlaylists({ source: "kw", sort: "hot", page: 1 }).catch((error) => {
     console.warn("歌单目录预加载失败", error);
   });
@@ -138,7 +223,21 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
     </div>
     <div class="desktop-workspace">
       <q-drawer v-model="drawerOpen" show-if-above :behavior="native ? 'desktop' : 'default'" :width="224" :breakpoint="760" class="desktop-sidebar-drawer">
-        <DesktopSidebar :active-id="activeNav" :items="player.navigationItems" :favorite-playlists="visibleFavorites" :native="native" :maximized="maximized" @select="selectNavigation" @open-playlist="openFavoritePlaylist" @window-action="windowAction" />
+        <DesktopSidebar
+          :active-id="activeNav"
+          :items="player.navigationItems"
+          :liked-playlist="likedPlaylist"
+          :user-playlists="userPlaylists"
+          :favorite-playlists="visibleFavorites"
+          :native="native"
+          :maximized="maximized"
+          @select="selectNavigation"
+          @open-playlist="openFavoritePlaylist"
+          @open-liked="openLikedPlaylist"
+          @open-user-playlist="openUserPlaylist"
+          @create-user-playlist="openCreatePlaylist"
+          @window-action="windowAction"
+        />
       </q-drawer>
       <q-page-container class="desktop-page-container">
         <q-page class="desktop-content-page" :style-fn="pageStyle">
@@ -151,6 +250,34 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
             @search="openSearch"
           />
           <HomePage v-if="activeNav === 'home'" />
+          <UserLibraryPage
+            v-if="activeNav === 'library' && !libraryDetail"
+            @open-liked="openLikedPlaylist"
+            @open-playlist="openUserPlaylist"
+            @create-playlist="openCreatePlaylist"
+          />
+          <UserPlaylistPage
+            v-else-if="libraryDetail?.kind === 'liked' && likedPlaylist?.id"
+            :playlist-id="likedPlaylist.id"
+            liked
+            @search="openEmptySearch"
+            @deleted="openLibrary"
+          />
+          <UserPlaylistPage
+            v-else-if="libraryDetail?.kind === 'custom'"
+            :playlist-id="libraryDetail.id"
+            @search="openEmptySearch"
+            @deleted="openLibrary"
+          />
+          <main v-else-if="libraryDetail?.kind === 'liked'" class="empty-content-center" role="status">
+            <template v-if="userLibraryError">
+              <span>{{ userLibraryError }}</span>
+              <button type="button" @click="userLibrary.loadUserLibrary({ force: true })">重试</button>
+            </template>
+            <span v-else-if="userLibraryLoading">正在读取我喜欢的音乐…</span>
+            <span v-else-if="!userLibraryLoaded">我喜欢的音乐需要桌面应用的本地存储支持。</span>
+            <span v-else>我喜欢的音乐正在初始化，请稍后重试。</span>
+          </main>
           <PlaylistHubPage v-show="activeNav === 'playlists'" @open-playlist="openPlaylist" />
           <RankingsPage v-if="activeNav === 'rankings'" />
           <MusicSourcesPage v-if="activeNav === 'music-sources'" />
@@ -163,14 +290,21 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
             @search="openSearch"
             @open-playlist="openPlaylist"
           />
-          <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" />
+          <PlaylistPage v-if="playlist" :key="`${playlist.source}-${playlist.id}`" :playlist="playlist" :image="coverImage" @open-user-playlist="openUserPlaylist" />
           <main v-else-if="activeNav === 'search' && !searchRoute.query" class="empty-content-center">输入关键词搜索歌曲或歌单</main>
-          <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'playlists' && activeNav !== 'rankings' && activeNav !== 'music-sources'" class="empty-content-center" aria-label="内容区域">
+          <main v-else-if="activeNav !== 'search' && activeNav !== 'home' && activeNav !== 'library' && activeNav !== 'playlists' && activeNav !== 'rankings' && activeNav !== 'music-sources'" class="empty-content-center" aria-label="内容区域">
             {{ player.navigationItems.find((item) => item.id === activeNav)?.label }}
           </main>
         </q-page>
       </q-page-container>
     </div>
     <DesktopPlayerBar v-if="player.queueLength > 0" :player="player" />
+    <UserPlaylistEditDialog
+      :open="createOpen"
+      :busy="createBusy"
+      :error="createError"
+      @close="closeCreatePlaylist"
+      @save="submitCreatePlaylist"
+    />
   </q-layout>
 </template>

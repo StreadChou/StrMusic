@@ -3,7 +3,8 @@ use super::{
     models::*,
     music_source::{PreparedMusicSource, ScriptMetadata},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -11,6 +12,11 @@ use std::{
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+const MAX_PLAYLIST_TRACKS: usize = 5000;
+const MAX_CUSTOM_COVER_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TRACK_JSON_BYTES: usize = 16 * 1024;
+const SCHEMA_VERSION: i64 = 1;
 
 pub struct Database {
     connection: Mutex<Connection>,
@@ -23,6 +29,7 @@ impl Database {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&connection)?;
+        ensure_liked_playlist(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -71,6 +78,189 @@ impl Database {
             params![provider_id, remote_id],
         )?;
         Ok(())
+    }
+
+    pub fn user_library(&self) -> Result<UserLibrary, StorageError> {
+        let connection = self.connection()?;
+        let liked_playlist = liked_playlist(&connection)?;
+        let liked_tracks = list_user_tracks(&connection, liked_playlist.id)?;
+        let playlists = list_custom_playlists(&connection)?;
+        Ok(UserLibrary {
+            liked_playlist,
+            liked_tracks,
+            playlists,
+        })
+    }
+
+    pub fn user_playlist(&self, id: i64) -> Result<UserPlaylistDetail, StorageError> {
+        let connection = self.connection()?;
+        let playlist = user_playlist_by_id(&connection, id)?;
+        let tracks = list_user_tracks(&connection, playlist.id)?;
+        Ok(UserPlaylistDetail { playlist, tracks })
+    }
+
+    pub fn create_user_playlist(
+        &self,
+        request: CreateUserPlaylistRequest,
+    ) -> Result<UserPlaylist, StorageError> {
+        let title = clean_text(&request.title, "歌单名称", 120)?;
+        let description = clean_optional_text(&request.description, 2000);
+        let now = unix_now();
+        let connection = self.connection()?;
+        connection.execute(
+            "INSERT INTO user_playlists (kind, title, description, cover_mode, created_at, updated_at) VALUES ('custom', ?1, ?2, 'auto', ?3, ?3)",
+            params![title, description, now],
+        )?;
+        user_playlist_by_id(&connection, connection.last_insert_rowid())
+    }
+
+    pub fn update_user_playlist(
+        &self,
+        request: UpdateUserPlaylistRequest,
+    ) -> Result<UserPlaylist, StorageError> {
+        let title = clean_text(&request.title, "歌单名称", 120)?;
+        let description = clean_optional_text(&request.description, 2000);
+        let connection = self.connection()?;
+        let playlist = user_playlist_by_id(&connection, request.id)?;
+        if playlist.kind == UserPlaylistKind::Liked {
+            return Err(StorageError::InvalidInput(
+                "我喜欢的音乐名称不可修改".to_owned(),
+            ));
+        }
+        connection.execute(
+            "UPDATE user_playlists SET title = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
+            params![title, description, unix_now(), request.id],
+        )?;
+        user_playlist_by_id(&connection, request.id)
+    }
+
+    pub fn set_user_playlist_cover(
+        &self,
+        request: SetUserPlaylistCoverRequest,
+    ) -> Result<UserPlaylist, StorageError> {
+        let connection = self.connection()?;
+        let playlist = user_playlist_by_id(&connection, request.id)?;
+        let (cover_track_id, custom_cover_data) = match request.cover_mode {
+            PlaylistCoverMode::Auto => (None, None),
+            PlaylistCoverMode::Track => {
+                let track_id = request.cover_track_id.ok_or_else(|| {
+                    StorageError::InvalidInput("请选择一张歌单内的歌曲封面".to_owned())
+                })?;
+                ensure_playlist_track(&connection, playlist.id, track_id)?;
+                (Some(track_id), None)
+            }
+            PlaylistCoverMode::Custom => {
+                let cover = request
+                    .custom_cover_data
+                    .ok_or_else(|| StorageError::InvalidInput("请上传并裁剪歌单封面".to_owned()))?;
+                (None, Some(validate_custom_cover(&cover)?))
+            }
+        };
+        connection.execute(
+            "UPDATE user_playlists SET cover_mode = ?1, cover_track_id = ?2, custom_cover_data = ?3, updated_at = ?4 WHERE id = ?5",
+            params![
+                request.cover_mode.as_str(),
+                cover_track_id,
+                custom_cover_data,
+                unix_now(),
+                playlist.id,
+            ],
+        )?;
+        user_playlist_by_id(&connection, playlist.id)
+    }
+
+    pub fn delete_user_playlist(&self, id: i64) -> Result<(), StorageError> {
+        let connection = self.connection()?;
+        let playlist = user_playlist_by_id(&connection, id)?;
+        if playlist.kind == UserPlaylistKind::Liked {
+            return Err(StorageError::InvalidInput(
+                "我喜欢的音乐不能删除".to_owned(),
+            ));
+        }
+        connection.execute("DELETE FROM user_playlists WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn toggle_liked_track(
+        &self,
+        request: ToggleLikedTrackRequest,
+    ) -> Result<ToggleLikedTrackResult, StorageError> {
+        let track = prepare_user_track(request.track)?;
+        let now = unix_now();
+        let connection = self.connection()?;
+        let playlist = liked_playlist(&connection)?;
+        let transaction = connection.unchecked_transaction()?;
+        let existing: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM user_playlist_tracks WHERE playlist_id = ?1 AND provider_id = ?2 AND track_id = ?3",
+                params![playlist.id, track.provider_id, track.track_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let liked = existing.is_none();
+        if let Some(track_id) = existing {
+            transaction.execute("DELETE FROM user_playlist_tracks WHERE id = ?1", [track_id])?;
+            transaction.execute(
+                "UPDATE user_playlists SET cover_mode = 'auto', cover_track_id = NULL, updated_at = ?1 WHERE id = ?2 AND cover_mode = 'track' AND cover_track_id = ?3",
+                params![now, playlist.id, track_id],
+            )?;
+        } else {
+            let sort_order = next_track_order(&transaction, playlist.id)?;
+            insert_user_track(&transaction, playlist.id, &track, now, sort_order)?;
+        }
+        transaction.execute(
+            "UPDATE user_playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, playlist.id],
+        )?;
+        transaction.commit()?;
+        let playlist = user_playlist_by_id(&connection, playlist.id)?;
+        Ok(ToggleLikedTrackResult { liked, playlist })
+    }
+
+    pub fn fork_user_playlist(
+        &self,
+        request: ForkUserPlaylistRequest,
+    ) -> Result<UserPlaylistDetail, StorageError> {
+        let title = clean_text(&request.title, "歌单名称", 120)?;
+        let description = clean_optional_text(&request.description, 2000);
+        if request.tracks.len() > MAX_PLAYLIST_TRACKS {
+            return Err(StorageError::InvalidInput(format!(
+                "单个歌单最多保存 {MAX_PLAYLIST_TRACKS} 首歌曲"
+            )));
+        }
+        let mut tracks = Vec::with_capacity(request.tracks.len());
+        let mut seen = BTreeSet::new();
+        for input in request.tracks {
+            let track = prepare_user_track(input)?;
+            let key = format!("{}:{}", track.provider_id, track.track_id);
+            if seen.insert(key) {
+                tracks.push(track);
+            }
+        }
+        let custom_cover = request
+            .custom_cover_data
+            .map(|cover| validate_custom_cover(&cover))
+            .transpose()?;
+        let cover_mode = if custom_cover.is_some() {
+            PlaylistCoverMode::Custom
+        } else {
+            PlaylistCoverMode::Auto
+        };
+        let now = unix_now();
+        let connection = self.connection()?;
+        let transaction = connection.unchecked_transaction()?;
+        transaction.execute(
+            "INSERT INTO user_playlists (kind, title, description, cover_mode, custom_cover_data, created_at, updated_at) VALUES ('custom', ?1, ?2, ?3, ?4, ?5, ?5)",
+            params![title, description, cover_mode.as_str(), custom_cover, now],
+        )?;
+        let playlist_id = transaction.last_insert_rowid();
+        for (index, track) in tracks.iter().enumerate() {
+            insert_user_track(&transaction, playlist_id, track, now, index as i64)?;
+        }
+        transaction.commit()?;
+        let playlist = user_playlist_by_id(&connection, playlist_id)?;
+        let tracks = list_user_tracks(&connection, playlist_id)?;
+        Ok(UserPlaylistDetail { playlist, tracks })
     }
 
     pub fn list_music_sources(&self) -> Result<Vec<MusicSource>, StorageError> {
@@ -245,19 +435,40 @@ impl Database {
 
 fn migrate(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);")?;
-    let current: i64 = connection.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+    let applied_versions = {
+        let mut statement =
+            connection.prepare("SELECT version FROM schema_migrations ORDER BY version")?;
+        let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    if applied_versions.len() == 1 && applied_versions[0] == SCHEMA_VERSION {
+        return Ok(());
+    }
+
+    // 上线前将未发布的歌单结构并入首个迁移，并清理开发期间产生的临时版本记录。
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute_batch(include_str!("migrations/0001_initial.sql"))?;
+    transaction.execute("DELETE FROM schema_migrations", [])?;
+    transaction.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+        params![SCHEMA_VERSION, unix_now()],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn ensure_liked_playlist(connection: &Connection) -> Result<(), StorageError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_playlists WHERE kind = 'liked')",
         [],
         |row| row.get(0),
     )?;
-    if current < 1 {
-        let transaction = connection.unchecked_transaction()?;
-        transaction.execute_batch(include_str!("migrations/0001_initial.sql"))?;
-        transaction.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-            params![1_i64, unix_now()],
+    if !exists {
+        let now = unix_now();
+        connection.execute(
+            "INSERT INTO user_playlists (kind, title, description, cover_mode, created_at, updated_at) VALUES ('liked', '我喜欢的音乐', '', 'auto', ?1, ?1)",
+            [now],
         )?;
-        transaction.commit()?;
     }
     Ok(())
 }
@@ -304,6 +515,281 @@ fn decode_json(value: Option<String>) -> Result<Option<Value>, rusqlite::Error> 
             })
         })
         .transpose()
+}
+
+const USER_PLAYLIST_SELECT: &str = "SELECT p.id, p.kind, p.title, p.description, (SELECT COUNT(*) FROM user_playlist_tracks t WHERE t.playlist_id = p.id), p.cover_mode, p.cover_track_id, CASE WHEN p.cover_mode = 'track' THEN (SELECT cover_ref FROM user_playlist_tracks WHERE id = p.cover_track_id AND playlist_id = p.id) WHEN p.cover_mode = 'auto' THEN (SELECT cover_ref FROM user_playlist_tracks WHERE playlist_id = p.id ORDER BY sort_order DESC, id DESC LIMIT 1) ELSE NULL END, p.custom_cover_data, p.created_at, p.updated_at FROM user_playlists p";
+
+fn user_playlist_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserPlaylist> {
+    let kind = match row.get::<_, String>(1)?.as_str() {
+        "liked" => UserPlaylistKind::Liked,
+        "custom" => UserPlaylistKind::Custom,
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "未知的歌单类型").into(),
+            ));
+        }
+    };
+    let track_count = u32::try_from(row.get::<_, i64>(4)?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            4,
+            rusqlite::types::Type::Integer,
+            Box::new(error),
+        )
+    })?;
+    let cover_mode = match row.get::<_, String>(5)?.as_str() {
+        "auto" => PlaylistCoverMode::Auto,
+        "track" => PlaylistCoverMode::Track,
+        "custom" => PlaylistCoverMode::Custom,
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                5,
+                rusqlite::types::Type::Text,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "未知的歌单封面模式").into(),
+            ));
+        }
+    };
+    Ok(UserPlaylist {
+        id: row.get(0)?,
+        kind,
+        title: row.get(2)?,
+        description: row.get(3)?,
+        track_count,
+        cover_mode,
+        cover_track_id: row.get(6)?,
+        cover: decode_json(row.get(7)?)?,
+        custom_cover_data: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
+    })
+}
+
+fn user_track_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserTrack> {
+    let duration_seconds = u32::try_from(row.get::<_, i64>(6)?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            6,
+            rusqlite::types::Type::Integer,
+            Box::new(error),
+        )
+    })?;
+    Ok(UserTrack {
+        id: row.get(0)?,
+        provider_id: row.get(1)?,
+        track_id: row.get(2)?,
+        title: row.get(3)?,
+        artist: row.get(4)?,
+        album: row.get(5)?,
+        duration_seconds,
+        cover: decode_json(row.get(7)?)?,
+        playback: decode_json(row.get(8)?)?,
+        added_at: row.get(9)?,
+    })
+}
+
+fn liked_playlist(connection: &Connection) -> Result<UserPlaylist, StorageError> {
+    connection
+        .query_row(
+            &format!("{USER_PLAYLIST_SELECT} WHERE p.kind = 'liked'"),
+            [],
+            user_playlist_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| StorageError::InvalidInput("我喜欢的音乐尚未初始化".to_owned()))
+}
+
+fn list_custom_playlists(connection: &Connection) -> Result<Vec<UserPlaylist>, StorageError> {
+    let mut statement = connection.prepare(&format!(
+        "{USER_PLAYLIST_SELECT} WHERE p.kind = 'custom' ORDER BY p.created_at DESC, p.id DESC"
+    ))?;
+    let rows = statement.query_map([], user_playlist_from_row)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
+}
+
+fn user_playlist_by_id(connection: &Connection, id: i64) -> Result<UserPlaylist, StorageError> {
+    connection
+        .query_row(
+            &format!("{USER_PLAYLIST_SELECT} WHERE p.id = ?1"),
+            [id],
+            user_playlist_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| StorageError::InvalidInput("歌单不存在".to_owned()))
+}
+
+fn list_user_tracks(
+    connection: &Connection,
+    playlist_id: i64,
+) -> Result<Vec<UserTrack>, StorageError> {
+    let mut statement = connection.prepare(
+        "SELECT id, provider_id, track_id, title, artist, album, duration_seconds, cover_ref, playback_ref, added_at FROM user_playlist_tracks WHERE playlist_id = ?1 ORDER BY sort_order ASC, id ASC",
+    )?;
+    let rows = statement.query_map([playlist_id], user_track_from_row)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
+}
+
+fn ensure_playlist_track(
+    connection: &Connection,
+    playlist_id: i64,
+    track_id: i64,
+) -> Result<(), StorageError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_playlist_tracks WHERE id = ?1 AND playlist_id = ?2)",
+        params![track_id, playlist_id],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(StorageError::InvalidInput(
+            "所选封面歌曲不在此歌单中".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+struct PreparedUserTrack {
+    provider_id: String,
+    track_id: String,
+    title: String,
+    artist: String,
+    album: String,
+    duration_seconds: u32,
+    cover_ref: Option<String>,
+    playback_ref: Option<String>,
+}
+
+fn prepare_user_track(input: UserTrackInput) -> Result<PreparedUserTrack, StorageError> {
+    let provider_id = clean_text(&input.provider_id, "音乐平台", 16)?;
+    if !matches!(provider_id.as_str(), "kw" | "kg" | "tx" | "wy" | "mg") {
+        return Err(StorageError::InvalidInput("不支持的音乐平台".to_owned()));
+    }
+    let track_id = clean_identifier(&input.track_id, "歌曲编号", 200)?;
+    let title = clean_text(&input.title, "歌曲标题", 500)?;
+    let artist = clean_optional_text(&input.artist, 500);
+    let album = clean_optional_text(&input.album, 500);
+    if input.duration_seconds > 24 * 60 * 60 {
+        return Err(StorageError::InvalidInput("歌曲时长无效".to_owned()));
+    }
+    let cover_ref = encode_limited_json(input.cover, "歌曲封面")?;
+    let playback_ref = encode_limited_json(input.playback, "播放信息")?;
+    Ok(PreparedUserTrack {
+        provider_id,
+        track_id,
+        title,
+        artist,
+        album,
+        duration_seconds: input.duration_seconds,
+        cover_ref,
+        playback_ref,
+    })
+}
+
+fn insert_user_track(
+    transaction: &Transaction<'_>,
+    playlist_id: i64,
+    track: &PreparedUserTrack,
+    added_at: i64,
+    sort_order: i64,
+) -> Result<(), StorageError> {
+    transaction.execute(
+        "INSERT INTO user_playlist_tracks (playlist_id, provider_id, track_id, title, artist, album, duration_seconds, cover_ref, playback_ref, added_at, sort_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            playlist_id,
+            track.provider_id,
+            track.track_id,
+            track.title,
+            track.artist,
+            track.album,
+            track.duration_seconds,
+            track.cover_ref,
+            track.playback_ref,
+            added_at,
+            sort_order,
+        ],
+    )?;
+    Ok(())
+}
+
+fn next_track_order(transaction: &Transaction<'_>, playlist_id: i64) -> Result<i64, StorageError> {
+    transaction
+        .query_row(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM user_playlist_tracks WHERE playlist_id = ?1",
+            [playlist_id],
+            |row| row.get(0),
+        )
+        .map_err(StorageError::from)
+}
+
+fn clean_identifier(value: &str, field: &str, max_chars: usize) -> Result<String, StorageError> {
+    let value = clean_text(value, field, max_chars)?;
+    if value.chars().any(char::is_control) {
+        return Err(StorageError::InvalidInput(format!("{field}包含非法字符")));
+    }
+    Ok(value)
+}
+
+fn encode_limited_json(value: Option<Value>, field: &str) -> Result<Option<String>, StorageError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if !value.is_object() {
+        return Err(StorageError::InvalidInput(format!("{field}格式无效")));
+    }
+    let encoded = serde_json::to_string(&value)
+        .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+    if encoded.len() > MAX_TRACK_JSON_BYTES {
+        return Err(StorageError::InvalidInput(format!("{field}数据过大")));
+    }
+    Ok(Some(encoded))
+}
+
+fn validate_custom_cover(value: &str) -> Result<String, StorageError> {
+    let (header, payload) = value
+        .split_once(',')
+        .ok_or_else(|| StorageError::InvalidInput("封面图片格式无效".to_owned()))?;
+    let expected = match header {
+        "data:image/jpeg;base64" => ImageKind::Jpeg,
+        "data:image/png;base64" => ImageKind::Png,
+        "data:image/webp;base64" => ImageKind::Webp,
+        _ => {
+            return Err(StorageError::InvalidInput(
+                "封面仅支持 JPEG、PNG 或 WebP 图片".to_owned(),
+            ));
+        }
+    };
+    let bytes = STANDARD
+        .decode(payload)
+        .map_err(|_| StorageError::InvalidInput("封面图片 Base64 数据无效".to_owned()))?;
+    if bytes.is_empty() || bytes.len() > MAX_CUSTOM_COVER_BYTES {
+        return Err(StorageError::InvalidInput(
+            "封面图片不能为空且不能超过 4 MB".to_owned(),
+        ));
+    }
+    if !expected.matches(&bytes) {
+        return Err(StorageError::InvalidInput(
+            "封面图片内容与声明的格式不一致".to_owned(),
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+enum ImageKind {
+    Jpeg,
+    Png,
+    Webp,
+}
+
+impl ImageKind {
+    fn matches(&self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Jpeg => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Webp => {
+                bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+            }
+        }
+    }
 }
 
 fn favorite_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FavoritePlaylist> {
@@ -534,5 +1020,182 @@ mod tests {
         std::fs::remove_file(&path).expect("cleanup database");
         let _ = std::fs::remove_file(path.with_extension("db-wal"));
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn manages_liked_tracks_and_custom_playlists_with_covers() {
+        let path = std::env::temp_dir().join(format!(
+            "strmusic-user-playlists-{}-{}.db",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        let database = Database::open(&path).expect("database");
+        let empty = database.user_library().expect("empty library");
+        assert_eq!(empty.liked_playlist.title, "我喜欢的音乐");
+        assert!(empty.liked_tracks.is_empty());
+        assert!(empty.playlists.is_empty());
+
+        let created = database
+            .create_user_playlist(CreateUserPlaylistRequest {
+                title: "通勤".to_owned(),
+                description: "早上的歌".to_owned(),
+            })
+            .expect("create playlist");
+        assert_eq!(created.track_count, 0);
+        let cover = json_cover("https://img1.kuwo.cn/cover.jpg");
+        let first_track = UserTrackInput {
+            provider_id: "kw".to_owned(),
+            track_id: "track-1".to_owned(),
+            title: "第一首".to_owned(),
+            artist: "歌手".to_owned(),
+            album: "专辑".to_owned(),
+            duration_seconds: 180,
+            cover: Some(cover.clone()),
+            playback: None,
+        };
+        let liked = database
+            .toggle_liked_track(ToggleLikedTrackRequest {
+                track: first_track.clone(),
+            })
+            .expect("like track");
+        assert!(liked.liked);
+        assert_eq!(liked.playlist.track_count, 1);
+        assert_eq!(liked.playlist.cover, Some(cover.clone()));
+        let unliked = database
+            .toggle_liked_track(ToggleLikedTrackRequest { track: first_track })
+            .expect("unlike track");
+        assert!(!unliked.liked);
+        assert_eq!(unliked.playlist.track_count, 0);
+
+        let png_cover = "data:image/png;base64,iVBORw0KGgo=".to_owned();
+        let with_cover = database
+            .set_user_playlist_cover(SetUserPlaylistCoverRequest {
+                id: created.id,
+                cover_mode: PlaylistCoverMode::Custom,
+                cover_track_id: None,
+                custom_cover_data: Some(png_cover.clone()),
+            })
+            .expect("set custom cover");
+        assert_eq!(with_cover.custom_cover_data, Some(png_cover.clone()));
+        assert_eq!(with_cover.cover_mode, PlaylistCoverMode::Custom);
+        assert!(
+            database
+                .set_user_playlist_cover(SetUserPlaylistCoverRequest {
+                    id: created.id,
+                    cover_mode: PlaylistCoverMode::Custom,
+                    cover_track_id: None,
+                    custom_cover_data: Some("data:image/png;base64,bm90IGFuIGltYWdl".to_owned()),
+                })
+                .is_err()
+        );
+
+        let forked = database
+            .fork_user_playlist(ForkUserPlaylistRequest {
+                title: "Forked".to_owned(),
+                description: "整张复制".to_owned(),
+                custom_cover_data: None,
+                tracks: vec![
+                    UserTrackInput {
+                        provider_id: "kw".to_owned(),
+                        track_id: "a".to_owned(),
+                        title: "A".to_owned(),
+                        artist: String::new(),
+                        album: String::new(),
+                        duration_seconds: 120,
+                        cover: Some(json_cover("https://img1.kuwo.cn/a.jpg")),
+                        playback: None,
+                    },
+                    UserTrackInput {
+                        provider_id: "kw".to_owned(),
+                        track_id: "b".to_owned(),
+                        title: "B".to_owned(),
+                        artist: String::new(),
+                        album: String::new(),
+                        duration_seconds: 140,
+                        cover: Some(json_cover("https://img1.kuwo.cn/b.jpg")),
+                        playback: None,
+                    },
+                ],
+            })
+            .expect("fork playlist");
+        assert_eq!(forked.playlist.track_count, 2);
+        assert_eq!(
+            forked.playlist.cover,
+            Some(json_cover("https://img1.kuwo.cn/b.jpg"))
+        );
+        database
+            .delete_user_playlist(forked.playlist.id)
+            .expect("delete fork");
+        assert!(database.user_playlist(forked.playlist.id).is_err());
+        database
+            .delete_user_playlist(created.id)
+            .expect("delete custom");
+        assert!(
+            database
+                .delete_user_playlist(database.user_library().expect("library").liked_playlist.id)
+                .is_err()
+        );
+        drop(database);
+        std::fs::remove_file(&path).expect("cleanup database");
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn normalizes_pre_release_migration_history_to_version_one() {
+        let path = std::env::temp_dir().join(format!(
+            "strmusic-consolidated-migration-{}-{}.db",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        let connection = Connection::open(&path).expect("legacy database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+                 INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1), (2, 1), (3, 1);",
+            )
+            .expect("legacy migrations");
+        drop(connection);
+
+        let database = Database::open(&path).expect("database normalizes migration history");
+        let library = database.user_library().expect("user library");
+        assert_eq!(library.liked_playlist.title, "我喜欢的音乐");
+        drop(database);
+
+        let connection = Connection::open(&path).expect("verify database");
+        let versions = {
+            let mut statement = connection
+                .prepare("SELECT version FROM schema_migrations ORDER BY version")
+                .expect("prepare migrations");
+            let rows = statement
+                .query_map([], |row| row.get::<_, i64>(0))
+                .expect("query migrations");
+            rows.collect::<Result<Vec<_>, _>>()
+                .expect("collect migrations")
+        };
+        assert_eq!(versions, vec![SCHEMA_VERSION]);
+        let user_tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('user_playlists', 'user_playlist_tracks')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count user tables");
+        assert_eq!(user_tables, 2);
+        drop(connection);
+
+        std::fs::remove_file(&path).expect("cleanup database");
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    fn json_cover(url: &str) -> Value {
+        serde_json::json!({ "kind": "image", "url": url })
     }
 }

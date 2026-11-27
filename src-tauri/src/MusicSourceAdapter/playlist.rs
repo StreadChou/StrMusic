@@ -8,6 +8,7 @@ use std::time::Duration;
 
 const PAGE_SIZE: u32 = 50;
 const MAX_BODY: usize = 16 * 1024 * 1024;
+const MAX_FORK_TRACKS: usize = 5000;
 
 #[derive(Serialize)]
 pub struct Track {
@@ -25,6 +26,12 @@ pub struct Track {
 pub struct TrackPage {
     tracks: Vec<Track>,
     next_page: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct PlaylistTrackList {
+    pub tracks: Vec<Track>,
+    pub total: usize,
 }
 
 async fn read_body(request: RequestBuilder) -> Result<Vec<u8>, String> {
@@ -84,6 +91,28 @@ pub async fn load_playlist_tracks(
             .then_some(page + 1);
     let tracks = rows.iter().filter_map(|row| track(source, row)).collect();
     Ok(TrackPage { tracks, next_page })
+}
+
+pub async fn load_all_playlist_tracks(
+    source: SourceId,
+    id: String,
+) -> Result<PlaylistTrackList, String> {
+    let mut tracks = Vec::new();
+    let mut page = Some(1);
+    while let Some(current_page) = page {
+        let result = load_playlist_tracks(source, id.clone(), current_page).await?;
+        tracks.extend(result.tracks);
+        if tracks.len() > MAX_FORK_TRACKS {
+            return Err(format!(
+                "歌单超过 {MAX_FORK_TRACKS} 首歌曲，暂不支持完整 Fork"
+            ));
+        }
+        page = result.next_page;
+    }
+    Ok(PlaylistTrackList {
+        total: tracks.len(),
+        tracks,
+    })
 }
 
 #[derive(Deserialize, Serialize)]
