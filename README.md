@@ -146,7 +146,7 @@ Rust 侧在 `src-tauri/src/MusicSourceAdapter/` 下组织对外命令、中转�
 
 ## 在线播放架构
 
-在线播放地址由 Rust 主进程解析。`resolve_music_url` 校验平台、音质优先顺序和曲目元数据后，按启用顺序选择支持该平台的 LX Music 音乐源；音乐源在隐藏的 `music-source-runtime` WebView 中执行，通过受控 `source_runtime_http` 命令发起网络请求。单个音乐源内部按用户设置的音质顺序降级，解析成功后，Rust 将音频地址登记到短期媒体 token，只向桌面主窗口暴露 `strmusic-media` 代理，避免把任意网络能力开放给 WebView。
+在线播放地址由 Rust 主进程解析。`resolve_music_url` 校验平台、音质优先顺序和曲目元数据后，同时向所有支持该平台的 LX Music 音乐源发起解析；每个音乐源运行在独立的隐藏 `music-source-runtime-<id>` WebView 中，通过受控 `source_runtime_http` 命令发起网络请求。首个成功结果会立即登记为短期媒体 token 并返回，其他仍在进行的请求全部丢弃；单个音乐源内部仍按用户设置的音质顺序降级。全部失败时按音乐源启用顺序汇总错误。媒体地址只向桌面主窗口暴露 `strmusic-media` 代理，避免把任意网络能力开放给 WebView。
 
 ```text
 src/ui/desktop/pages/*
@@ -155,7 +155,7 @@ src/ui/desktop/pages/*
   -> Tauri invoke("resolve_music_url")
   -> src-tauri/src/playback/commands.rs
   -> src-tauri/src/playback/runtime.rs
-     -> 隐藏 WebView 执行 LX Music 音乐源
+     -> 每个音乐源一个隐藏 WebView，并行解析并采用首个成功结果
      -> src-tauri/src/playback/network.rs
   -> src-tauri/src/playback/media.rs
 ```

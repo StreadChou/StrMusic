@@ -1,9 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "source-runtime",
-  "description": "Isolated LX Music source runtime commands for the hidden music-source-runtime window",
+  "description": "Isolated LX Music source runtime commands for each hidden music-source-runtime window",
   "windows": [
-    "music-source-runtime"
+    "music-source-runtime-*"
   ],
   "permissions": [
     "allow-source-runtime-bootstrap",

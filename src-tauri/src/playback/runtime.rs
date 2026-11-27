@@ -9,7 +9,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tauri::{
@@ -18,7 +18,7 @@ use tauri::{
 };
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
-pub const SOURCE_RUNTIME_WINDOW: &str = "music-source-runtime";
+const SOURCE_RUNTIME_WINDOW_PREFIX: &str = "music-source-runtime";
 const INIT_TIMEOUT: Duration = Duration::from_secs(12);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(40);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -35,6 +35,7 @@ enum RuntimePhase {
 
 struct ActiveRuntime {
     config: MusicSourceRuntimeConfig,
+    window_label: String,
     window: Option<WebviewWindow<Wry>>,
     phase: RuntimePhase,
     started: bool,
@@ -47,10 +48,15 @@ struct PendingResponse {
     message: Option<String>,
 }
 
+struct PendingRequest {
+    source_id: i64,
+    sender: oneshot::Sender<PendingResponse>,
+}
+
 #[derive(Default)]
 struct RuntimeState {
-    active: Option<ActiveRuntime>,
-    pending: HashMap<String, oneshot::Sender<PendingResponse>>,
+    active: HashMap<i64, ActiveRuntime>,
+    pending: HashMap<String, PendingRequest>,
     request_sequence: u64,
     capabilities: HashMap<(i64, i64), BTreeMap<String, RuntimeSourceCapability>>,
 }
@@ -58,8 +64,21 @@ struct RuntimeState {
 #[derive(Default)]
 pub struct PlaybackRuntime {
     state: Mutex<RuntimeState>,
-    activation: AsyncMutex<()>,
+    activation: Mutex<HashMap<i64, Arc<AsyncMutex<()>>>>,
     media: MediaRegistry,
+}
+
+struct PendingRequestGuard<'a> {
+    state: &'a Mutex<RuntimeState>,
+    request_id: String,
+}
+
+impl Drop for PendingRequestGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.pending.remove(&self.request_id);
+        }
+    }
 }
 
 impl PlaybackRuntime {
@@ -68,14 +87,12 @@ impl PlaybackRuntime {
         app: &AppHandle,
         config: MusicSourceRuntimeConfig,
     ) -> Result<(), String> {
-        let _activation = self.activation.lock().await;
+        let activation = self.source_activation(config.id)?;
+        let _activation = activation.lock().await;
         let should_wait = {
             let state = self.lock()?;
-            match state.active.as_ref() {
-                Some(active)
-                    if active.config.id == config.id
-                        && active.config.updated_at == config.updated_at =>
-                {
+            match state.active.get(&config.id) {
+                Some(active) if active.config.updated_at == config.updated_at => {
                     match &active.phase {
                         RuntimePhase::Ready => return Ok(()),
                         RuntimePhase::Failed(message) => {
@@ -91,24 +108,33 @@ impl PlaybackRuntime {
             }
         };
         if should_wait {
-            return self.wait_until_ready(config.id, config.updated_at).await;
+            let result = self.wait_until_ready(config.id, config.updated_at).await;
+            if result.is_err() {
+                let _ = self.destroy_source(app, config.id).await;
+            }
+            return result;
         }
 
-        self.destroy_active(app).await?;
+        self.destroy_source(app, config.id).await?;
+        let window_label = runtime_window_label(config.id);
         {
             let mut state = self.lock()?;
-            state.active = Some(ActiveRuntime {
-                config: config.clone(),
-                window: None,
-                phase: RuntimePhase::Loading,
-                started: false,
-                sources: BTreeMap::new(),
-            });
+            state.active.insert(
+                config.id,
+                ActiveRuntime {
+                    config: config.clone(),
+                    window_label: window_label.clone(),
+                    window: None,
+                    phase: RuntimePhase::Loading,
+                    started: false,
+                    sources: BTreeMap::new(),
+                },
+            );
         }
         let navigation_app = app.clone();
         let build = WebviewWindowBuilder::new(
             app,
-            SOURCE_RUNTIME_WINDOW,
+            &window_label,
             WebviewUrl::App("source-runtime.html".into()),
         )
         .title("StrMusic Music Source Runtime")
@@ -131,18 +157,18 @@ impl PlaybackRuntime {
         let window = match build {
             Ok(window) => window,
             Err(error) => {
-                self.clear_active(config.id, config.updated_at);
+                let _ = self.destroy_source(app, config.id).await;
                 return Err(format!("无法启动音乐源运行时：{error}"));
             }
         };
         {
             let mut state = self.lock()?;
-            let Some(active) = state.active.as_mut() else {
+            let Some(active) = state.active.get_mut(&config.id) else {
                 drop(state);
                 let _ = window.destroy();
                 return Err("音乐源运行时已被重置".to_owned());
             };
-            if active.config.id != config.id || active.config.updated_at != config.updated_at {
+            if active.config.updated_at != config.updated_at {
                 drop(state);
                 let _ = window.destroy();
                 return Err("音乐源运行时已被切换".to_owned());
@@ -151,19 +177,14 @@ impl PlaybackRuntime {
         }
         let result = self.wait_until_ready(config.id, config.updated_at).await;
         if result.is_err() {
-            let _ = self.destroy_active(app).await;
+            let _ = self.destroy_source(app, config.id).await;
         }
         result
     }
 
     pub fn bootstrap(&self, webview_label: &str) -> Result<SourceRuntimeBootstrap, String> {
-        if webview_label != SOURCE_RUNTIME_WINDOW {
-            return Err("音乐源运行时调用来源无效".to_owned());
-        }
         let mut state = self.lock()?;
-        let active = state
-            .active
-            .as_mut()
+        let active = active_by_label_mut(&mut state, webview_label)
             .ok_or_else(|| "音乐源运行时尚未启动".to_owned())?;
         active.phase = RuntimePhase::Initializing;
         Ok(SourceRuntimeBootstrap {
@@ -179,14 +200,9 @@ impl PlaybackRuntime {
     }
 
     pub fn start(&self, webview_label: &str) -> Result<(), String> {
-        if webview_label != SOURCE_RUNTIME_WINDOW {
-            return Err("音乐源运行时调用来源无效".to_owned());
-        }
         let (window, script) = {
             let mut state = self.lock()?;
-            let active = state
-                .active
-                .as_mut()
+            let active = active_by_label_mut(&mut state, webview_label)
                 .ok_or_else(|| "音乐源运行时尚未启动".to_owned())?;
             if active.started {
                 return Err("音乐源脚本已经启动".to_owned());
@@ -220,13 +236,8 @@ impl PlaybackRuntime {
         message: Option<String>,
         sources: Option<BTreeMap<String, RuntimeSourceCapability>>,
     ) -> Result<(), String> {
-        if webview_label != SOURCE_RUNTIME_WINDOW {
-            return Err("音乐源运行时调用来源无效".to_owned());
-        }
         let mut state = self.lock()?;
-        let active = state
-            .active
-            .as_mut()
+        let active = active_by_label_mut(&mut state, webview_label)
             .ok_or_else(|| "音乐源运行时尚未启动".to_owned())?;
         if !status {
             active.phase = RuntimePhase::Failed(sanitize_error(
@@ -248,11 +259,8 @@ impl PlaybackRuntime {
     }
 
     pub fn failed(&self, webview_label: &str, message: Option<String>) {
-        if webview_label != SOURCE_RUNTIME_WINDOW {
-            return;
-        }
         if let Ok(mut state) = self.state.lock()
-            && let Some(active) = state.active.as_mut()
+            && let Some(active) = active_by_label_mut(&mut state, webview_label)
             && !matches!(active.phase, RuntimePhase::Ready)
         {
             active.phase = RuntimePhase::Failed(sanitize_error(
@@ -269,23 +277,35 @@ impl PlaybackRuntime {
         url: Option<String>,
         message: Option<String>,
     ) -> Result<(), String> {
-        if webview_label != SOURCE_RUNTIME_WINDOW {
-            return Err("音乐源运行时调用来源无效".to_owned());
-        }
         if request_id.len() > 80 {
             return Err("音乐源响应编号无效".to_owned());
         }
-        let sender = self
-            .lock()?
+        let mut state = self.lock()?;
+        let source_id = active_by_label(&state, webview_label)
+            .map(|active| active.config.id)
+            .ok_or_else(|| "音乐源运行时调用来源无效".to_owned())?;
+        let pending = state
+            .pending
+            .get(&request_id)
+            .ok_or_else(|| "音乐源响应已过期".to_owned())?;
+        if pending.source_id != source_id {
+            return Err("音乐源响应与请求来源不匹配".to_owned());
+        }
+        let pending = state
             .pending
             .remove(&request_id)
             .ok_or_else(|| "音乐源响应已过期".to_owned())?;
-        let _ = sender.send(PendingResponse {
+        let _ = pending.sender.send(PendingResponse {
             status,
             url,
             message,
         });
         Ok(())
+    }
+
+    pub fn is_runtime_window(&self, webview_label: &str) -> bool {
+        self.lock()
+            .is_ok_and(|state| active_by_label(&state, webview_label).is_some())
     }
 
     pub async fn supported_qualities(
@@ -298,10 +318,8 @@ impl PlaybackRuntime {
         let state = self.lock()?;
         let active = state
             .active
-            .as_ref()
-            .filter(|active| {
-                active.config.id == source_id && active.config.updated_at == updated_at
-            })
+            .get(&source_id)
+            .filter(|active| active.config.updated_at == updated_at)
             .ok_or_else(|| "音乐源运行时已被切换".to_owned())?;
         let capability = active
             .sources
@@ -341,10 +359,8 @@ impl PlaybackRuntime {
             let mut state = self.lock()?;
             let active = state
                 .active
-                .as_ref()
-                .filter(|active| {
-                    active.config.id == source_id && active.config.updated_at == updated_at
-                })
+                .get(&source_id)
+                .filter(|active| active.config.updated_at == updated_at)
                 .ok_or_else(|| "音乐源运行时已被切换".to_owned())?;
             if !matches!(active.phase, RuntimePhase::Ready) {
                 return Err("音乐源尚未初始化完成".to_owned());
@@ -356,8 +372,14 @@ impl PlaybackRuntime {
             state.request_sequence = state.request_sequence.wrapping_add(1);
             let request_id = format!("{:x}-{}", timestamp_millis(), state.request_sequence);
             let (sender, receiver) = oneshot::channel();
-            state.pending.insert(request_id.clone(), sender);
+            state
+                .pending
+                .insert(request_id.clone(), PendingRequest { source_id, sender });
             (window, request_id, receiver)
+        };
+        let _guard = PendingRequestGuard {
+            state: &self.state,
+            request_id: request_id.clone(),
         };
         let payload = json!({
             "requestId": request_id,
@@ -373,16 +395,12 @@ impl PlaybackRuntime {
             serde_json::to_string(&payload).map_err(|_| "无法序列化音乐源请求".to_owned())?
         );
         if let Err(error) = window.eval(script) {
-            self.lock()?.pending.remove(&request_id);
             return Err(format!("无法向音乐源发送请求：{error}"));
         }
         let response = match tokio::time::timeout(RESPONSE_TIMEOUT, receiver).await {
             Ok(Ok(response)) => response,
             Ok(Err(_)) => return Err("音乐源运行时已停止响应".to_owned()),
-            Err(_) => {
-                self.lock()?.pending.remove(&request_id);
-                return Err("音乐源解析播放地址超时".to_owned());
-            }
+            Err(_) => return Err("音乐源解析播放地址超时".to_owned()),
         };
         if !response.status {
             return Err(sanitize_error(
@@ -415,10 +433,8 @@ impl PlaybackRuntime {
                 let state = self.lock()?;
                 let active = state
                     .active
-                    .as_ref()
-                    .filter(|active| {
-                        active.config.id == source_id && active.config.updated_at == updated_at
-                    })
+                    .get(&source_id)
+                    .filter(|active| active.config.updated_at == updated_at)
                     .ok_or_else(|| "音乐源运行时已被切换".to_owned())?;
                 match &active.phase {
                     RuntimePhase::Ready => return Ok(()),
@@ -438,37 +454,35 @@ impl PlaybackRuntime {
         }
     }
 
-    fn clear_active(&self, source_id: i64, updated_at: i64) {
-        if let Ok(mut state) = self.state.lock()
-            && state.active.as_ref().is_some_and(|active| {
-                active.config.id == source_id && active.config.updated_at == updated_at
-            })
-        {
-            state.active = None;
-        }
-    }
-
-    async fn destroy_active(&self, app: &AppHandle) -> Result<(), String> {
-        let window = {
+    async fn destroy_source(&self, app: &AppHandle, source_id: i64) -> Result<(), String> {
+        let (window_label, window) = {
             let mut state = match self.state.lock() {
                 Ok(state) => state,
                 Err(_) => return Err("音乐源运行时状态已损坏".to_owned()),
             };
-            let window = state.active.take().and_then(|active| active.window);
-            state.pending.clear();
-            window
+            state
+                .pending
+                .retain(|_, pending| pending.source_id != source_id);
+            let active = state.active.remove(&source_id);
+            (
+                active.as_ref().map_or_else(
+                    || runtime_window_label(source_id),
+                    |active| active.window_label.clone(),
+                ),
+                active.and_then(|active| active.window),
+            )
         };
-        let window = window.or_else(|| app.get_webview_window(SOURCE_RUNTIME_WINDOW));
+        let window = window.or_else(|| app.get_webview_window(&window_label));
         if let Some(window) = window
             && let Err(error) = window.destroy()
-            && app.get_webview_window(SOURCE_RUNTIME_WINDOW).is_some()
+            && app.get_webview_window(&window_label).is_some()
         {
             return Err(format!("无法停止音乐源运行时：{error}"));
         }
         // Tauri processes window destruction on the event loop, so the label is not
         // reusable until the runtime window has actually disappeared from the manager.
         let deadline = tokio::time::Instant::now() + WINDOW_RELEASE_TIMEOUT;
-        while app.get_webview_window(SOURCE_RUNTIME_WINDOW).is_some() {
+        while app.get_webview_window(&window_label).is_some() {
             if tokio::time::Instant::now() >= deadline {
                 return Err("音乐源运行时未能及时释放，请稍后重试".to_owned());
             }
@@ -482,6 +496,38 @@ impl PlaybackRuntime {
             .lock()
             .map_err(|_| "音乐源运行时状态已损坏".to_owned())
     }
+
+    fn source_activation(&self, source_id: i64) -> Result<Arc<AsyncMutex<()>>, String> {
+        let mut activation = self
+            .activation
+            .lock()
+            .map_err(|_| "音乐源运行时激活锁已损坏".to_owned())?;
+        Ok(activation
+            .entry(source_id)
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone())
+    }
+}
+
+fn active_by_label<'a>(state: &'a RuntimeState, webview_label: &str) -> Option<&'a ActiveRuntime> {
+    state
+        .active
+        .values()
+        .find(|active| active.window_label == webview_label)
+}
+
+fn active_by_label_mut<'a>(
+    state: &'a mut RuntimeState,
+    webview_label: &str,
+) -> Option<&'a mut ActiveRuntime> {
+    state
+        .active
+        .values_mut()
+        .find(|active| active.window_label == webview_label)
+}
+
+fn runtime_window_label(source_id: i64) -> String {
+    format!("{SOURCE_RUNTIME_WINDOW_PREFIX}-{source_id}")
 }
 
 fn normalize_sources(
@@ -537,6 +583,26 @@ fn timestamp_millis() -> u128 {
 mod tests {
     use super::*;
 
+    fn active_runtime(source_id: i64) -> ActiveRuntime {
+        ActiveRuntime {
+            config: MusicSourceRuntimeConfig {
+                id: source_id,
+                name: format!("source-{source_id}"),
+                description: String::new(),
+                author: String::new(),
+                version: "1.0.0".to_owned(),
+                homepage: String::new(),
+                updated_at: 100,
+                script: String::new(),
+            },
+            window_label: runtime_window_label(source_id),
+            window: None,
+            phase: RuntimePhase::Ready,
+            started: true,
+            sources: BTreeMap::new(),
+        }
+    }
+
     #[test]
     fn filters_invalid_runtime_capabilities() {
         let sources = BTreeMap::from([
@@ -577,6 +643,89 @@ mod tests {
         let other = tauri::Url::parse("tauri://localhost/index.html").expect("other URL");
         assert!(is_runtime_url(&runtime));
         assert!(!is_runtime_url(&other));
+    }
+
+    #[test]
+    fn runtime_windows_are_scoped_per_source() {
+        assert_eq!(runtime_window_label(7), "music-source-runtime-7");
+        assert_ne!(runtime_window_label(7), runtime_window_label(8));
+    }
+
+    #[test]
+    fn pending_responses_are_bound_to_their_source() {
+        let runtime = PlaybackRuntime::default();
+        let (sender, mut receiver) = oneshot::channel();
+        {
+            let mut state = runtime.state.lock().expect("runtime state");
+            state.active.insert(1, active_runtime(1));
+            state.active.insert(2, active_runtime(2));
+            state.pending.insert(
+                "request-1".to_owned(),
+                PendingRequest {
+                    source_id: 1,
+                    sender,
+                },
+            );
+        }
+
+        let error = runtime
+            .complete_response(
+                &runtime_window_label(2),
+                "request-1".to_owned(),
+                true,
+                Some("https://example.com/audio.mp3".to_owned()),
+                None,
+            )
+            .expect_err("另一个音乐源不能完成请求");
+        assert!(error.contains("不匹配"));
+        assert!(
+            runtime
+                .state
+                .lock()
+                .expect("runtime state")
+                .pending
+                .contains_key("request-1")
+        );
+
+        runtime
+            .complete_response(
+                &runtime_window_label(1),
+                "request-1".to_owned(),
+                true,
+                Some("https://example.com/audio.mp3".to_owned()),
+                None,
+            )
+            .expect("原音乐源可以完成请求");
+        assert!(receiver.try_recv().expect("pending response").status);
+    }
+
+    #[test]
+    fn dropping_a_request_clears_its_pending_sender() {
+        let runtime = PlaybackRuntime::default();
+        let (sender, _receiver) = oneshot::channel();
+        runtime.state.lock().expect("runtime state").pending.insert(
+            "request-2".to_owned(),
+            PendingRequest {
+                source_id: 1,
+                sender,
+            },
+        );
+
+        {
+            let _guard = PendingRequestGuard {
+                state: &runtime.state,
+                request_id: "request-2".to_owned(),
+            };
+        }
+
+        assert!(
+            !runtime
+                .state
+                .lock()
+                .expect("runtime state")
+                .pending
+                .contains_key("request-2")
+        );
     }
 
     #[test]

@@ -3895,6 +3895,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "flate2",
+ "futures-util",
  "json5",
  "keepawake",
  "reqwest 0.12.28",
