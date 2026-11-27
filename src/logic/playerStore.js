@@ -6,6 +6,7 @@ const navigationItems = [
   { id: "playlists", label: "歌单", icon: "playlist" },
   { id: "rankings", label: "排行榜", icon: "ranking" },
   { id: "music-sources", label: "音乐源", icon: "source" },
+  { id: "settings", label: "系统设置", icon: "settings" },
 ];
 
 const repeatModes = ["all", "one", "off"];
