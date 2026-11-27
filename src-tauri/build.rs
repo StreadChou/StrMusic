@@ -3,6 +3,8 @@ fn main() {
         "search_music",
         "discover_playlists",
         "load_search_cover",
+        "load_track_cover",
+        "load_track_lyrics",
         "load_playlist_tracks",
         "load_all_playlist_tracks",
         "list_ranking_boards",

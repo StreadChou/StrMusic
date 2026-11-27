@@ -10,6 +10,8 @@
     "allow-search-music",
     "allow-discover-playlists",
     "allow-load-search-cover",
+    "allow-load-track-cover",
+    "allow-load-track-lyrics",
     "allow-load-playlist-tracks",
     "allow-load-all-playlist-tracks",
     "allow-list-ranking-boards",

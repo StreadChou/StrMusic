@@ -5,6 +5,7 @@ pub mod command;
 mod cover;
 mod error;
 mod gateway;
+mod lyrics;
 pub(crate) mod models;
 mod platforms;
 pub(crate) mod playlist;

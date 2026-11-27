@@ -9,6 +9,7 @@ import { useUserLibrary } from "../../logic/userLibraryStore";
 import DesktopSidebar from "./components/DesktopSidebar.vue";
 import DesktopHeader from "./components/DesktopHeader.vue";
 import DesktopPlayerBar from "./components/DesktopPlayerBar.vue";
+import DesktopNowPlayingDialog from "./components/DesktopNowPlayingDialog.vue";
 import UserPlaylistEditDialog from "./components/UserPlaylistEditDialog.vue";
 import HomePage from "./pages/HomePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
@@ -46,6 +47,9 @@ const defaultBackdrop = `${import.meta.env.BASE_URL}background.webp`;
 const createOpen = ref(false);
 const createBusy = ref(false);
 const createError = ref("");
+const nowPlayingOpen = ref(false);
+const nowPlayingReady = ref(false);
+let nowPlayingReturnFocus = null;
 const activeUserPlaylist = computed(() => {
   if (libraryDetail.value?.kind === "liked") return likedPlaylist.value;
   if (libraryDetail.value?.kind === "custom") {
@@ -191,6 +195,20 @@ async function submitCreatePlaylist(values) {
 function openEmptySearch() {
   navigate("#/search");
 }
+function openNowPlaying() {
+  if (nowPlayingOpen.value || !player.hasCurrentTrack) return;
+  nowPlayingReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  nowPlayingReady.value = false;
+  nowPlayingOpen.value = true;
+}
+function closeNowPlaying() {
+  nowPlayingOpen.value = false;
+}
+function restoreNowPlayingFocus() {
+  nowPlayingReady.value = false;
+  if (nowPlayingReturnFocus?.isConnected) nowPlayingReturnFocus.focus({ preventScroll: true });
+  nowPlayingReturnFocus = null;
+}
 function openSearch(query, source = searchRoute.value.source || defaultSearchSource, searchType = searchRoute.value.searchType || defaultSearchType) {
   const search = { query, source, searchType };
   if (activeNav.value === "search") {
@@ -211,6 +229,9 @@ onMounted(() => {
   window.addEventListener("popstate", syncRoute);
 });
 onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
+watch(() => player.queueLength, (length) => {
+  if (!length) closeNowPlaying();
+});
 
 </script>
 
@@ -305,7 +326,29 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
         </q-page>
       </q-page-container>
     </div>
-    <DesktopPlayerBar v-if="player.queueLength > 0" :player="player" />
+    <DesktopPlayerBar
+      v-if="player.queueLength > 0"
+      :player="player"
+      :inert="nowPlayingOpen"
+      :aria-hidden="nowPlayingOpen ? 'true' : undefined"
+      @open-details="openNowPlaying"
+    />
+    <Transition
+      name="now-playing-dialog"
+      @before-enter="nowPlayingReady = false"
+      @after-enter="nowPlayingReady = true"
+      @after-leave="restoreNowPlayingFocus"
+    >
+      <DesktopNowPlayingDialog
+        v-if="nowPlayingOpen"
+        :player="player"
+        :native="native"
+        :maximized="maximized"
+        :ready="nowPlayingReady"
+        @close="closeNowPlaying"
+        @window-action="windowAction"
+      />
+    </Transition>
     <UserPlaylistEditDialog
       :open="createOpen"
       :busy="createBusy"

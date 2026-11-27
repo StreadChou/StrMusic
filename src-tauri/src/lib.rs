@@ -17,6 +17,8 @@ pub fn run() {
             MusicSourceAdapter::command::load_playlist_tracks,
             MusicSourceAdapter::command::load_all_playlist_tracks,
             MusicSourceAdapter::command::load_search_cover,
+            MusicSourceAdapter::command::load_track_cover,
+            MusicSourceAdapter::command::load_track_lyrics,
             MusicSourceAdapter::command::list_ranking_boards,
             MusicSourceAdapter::command::load_ranking_tracks,
             MusicSourceAdapter::command::load_all_ranking_tracks,
