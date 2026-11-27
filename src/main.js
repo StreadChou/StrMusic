@@ -3,12 +3,13 @@ import "./styles.css";
 
 import App from "./App.vue";
 import { createApp } from "vue";
+import { initializeSettings } from "./logic/settingsStore";
 import { installQuasar } from "./quasar";
 
 async function bootstrap() {
   const app = createApp(App);
 
-  await installQuasar(app);
+  await Promise.all([installQuasar(app), initializeSettings()]);
   app.mount("#app");
 }
 

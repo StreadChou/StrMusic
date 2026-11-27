@@ -10,6 +10,8 @@ fn main() {
         "save_favorite_playlist",
         "list_favorite_playlists",
         "remove_favorite_playlist",
+        "get_app_settings",
+        "update_app_settings",
         "write_user_file",
         "read_user_file",
         "delete_user_file",

@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref } from "vue";
+import { useSettingsStore } from "../../../logic/settingsStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
 
 const activeTab = ref("basic");
-const language = ref("zh-CN");
+const settings = useSettingsStore();
 
 const tabs = [
   {
@@ -33,6 +34,19 @@ const languageOptions = [
 ];
 
 const currentTab = computed(() => tabs.find((tab) => tab.id === activeTab.value) || tabs[0]);
+const language = computed({
+  get: () => settings.locale,
+  set: (locale) => {
+    void settings.setLocale(locale).catch((cause) => {
+      window.Quasar?.Notify?.create({
+        message: String(cause?.message || cause || "语言设置保存失败"),
+        type: "negative",
+        position: "top-right",
+        timeout: 3200,
+      });
+    });
+  },
+});
 </script>
 
 <template>
@@ -70,9 +84,21 @@ const currentTab = computed(() => tabs.find((tab) => tab.id === activeTab.value)
               <div class="settings-row-copy">
                 <strong>语言</strong>
                 <p>选择应用界面和提示信息使用的语言。</p>
+                <p v-if="!settings.desktopAvailable" class="settings-row-status">
+                  浏览器调试模式不会保存设置。
+                </p>
+                <p v-else-if="settings.saving" class="settings-row-status">正在保存…</p>
+                <p v-else-if="settings.error" class="settings-row-status settings-row-status--error">
+                  {{ settings.error }}
+                </p>
               </div>
               <label class="settings-select">
-                <select v-model="language" aria-label="界面语言">
+                <select
+                  v-model="language"
+                  aria-label="界面语言"
+                  :disabled="!settings.desktopAvailable || settings.saving"
+                  :aria-busy="settings.saving"
+                >
                   <option v-for="option in languageOptions" :key="option.value" :value="option.value" :lang="option.lang">
                     {{ option.label }}
                   </option>
@@ -197,6 +223,13 @@ const currentTab = computed(() => tabs.find((tab) => tab.id === activeTab.value)
   font-size: 11px;
   line-height: 1.5;
 }
+.settings-row-copy .settings-row-status {
+  color: #8eb7f0;
+  font-size: 10px;
+}
+.settings-row-copy .settings-row-status--error {
+  color: #ff9caa;
+}
 .settings-select {
   position: relative;
   display: inline-flex;
@@ -219,6 +252,7 @@ const currentTab = computed(() => tabs.find((tab) => tab.id === activeTab.value)
 }
 .settings-select select:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .08); }
 .settings-select select:focus-visible { border-color: rgba(250, 59, 85, .65); box-shadow: 0 0 0 2px rgba(250, 59, 85, .12); }
+.settings-select select:disabled { cursor: not-allowed; opacity: .55; }
 .settings-select option { background: #22232b; color: var(--text); }
 .settings-select .desktop-icon {
   position: absolute;

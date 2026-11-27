@@ -2,6 +2,7 @@ use super::{
     error::StorageError,
     models::*,
     music_source::{PreparedMusicSource, ScriptMetadata},
+    settings,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -57,6 +58,19 @@ impl Database {
         let rows = statement.query_map([], favorite_from_row)?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::from)
+    }
+
+    pub fn get_app_settings(&self) -> Result<AppSettings, StorageError> {
+        let connection = self.connection()?;
+        settings::load(&connection)
+    }
+
+    pub fn update_app_settings(
+        &self,
+        request: UpdateAppSettingsRequest,
+    ) -> Result<AppSettings, StorageError> {
+        let connection = self.connection()?;
+        settings::update(&connection, request)
     }
 
     pub fn remove_favorite(
@@ -440,6 +454,65 @@ mod tests {
             })
             .expect("remove");
         assert!(database.list_favorites().expect("list").is_empty());
+        drop(database);
+        std::fs::remove_file(&path).expect("cleanup database");
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn loads_system_locale_without_persisting_and_saves_explicit_locale() {
+        let path = std::env::temp_dir().join(format!(
+            "strmusic-settings-{}-{}.db",
+            std::process::id(),
+            unix_now()
+        ));
+        let database = Database::open(&path).expect("database");
+        let connection = database.connection().expect("settings migration");
+        let migration_versions = connection
+            .prepare("SELECT version FROM schema_migrations ORDER BY version")
+            .expect("prepare migration versions")
+            .query_map([], |row| row.get::<_, i64>(0))
+            .expect("read migration versions")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect migration versions");
+        assert_eq!(migration_versions, vec![1]);
+        drop(connection);
+        let detected = database.get_app_settings().expect("detected settings");
+        assert!(crate::locale::is_supported(&detected.locale));
+        let connection = database.connection().expect("settings persistence");
+        let stored_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM app_settings", [], |row| row.get(0))
+            .expect("count stored settings");
+        assert_eq!(stored_count, 0, "detected locale must not be persisted");
+        drop(connection);
+
+        let updated = database
+            .update_app_settings(UpdateAppSettingsRequest {
+                locale: Some("en-US".to_owned()),
+            })
+            .expect("update settings");
+        assert_eq!(updated.locale, "en-US");
+        assert_eq!(
+            database.get_app_settings().expect("stored settings"),
+            updated
+        );
+
+        assert!(
+            database
+                .update_app_settings(UpdateAppSettingsRequest {
+                    locale: Some("fr-FR".to_owned()),
+                })
+                .is_err()
+        );
+        assert_eq!(
+            database
+                .get_app_settings()
+                .expect("unchanged settings")
+                .locale,
+            "en-US"
+        );
+
         drop(database);
         std::fs::remove_file(&path).expect("cleanup database");
         let _ = std::fs::remove_file(path.with_extension("db-wal"));

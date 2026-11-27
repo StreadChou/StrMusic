@@ -62,3 +62,11 @@ CREATE TABLE IF NOT EXISTS music_sources (
 -- 列表始终按用户排序读取，组合索引同时为顺序调整后的稳定结果提供支持。
 CREATE INDEX IF NOT EXISTS idx_music_sources_order
     ON music_sources (sort_order ASC, id ASC);
+
+-- 创建应用设置表；每个配置项单独一行，便于局部更新和后续扩展。
+CREATE TABLE IF NOT EXISTS app_settings (
+    -- 配置键使用命名空间，例如 general.locale。
+    key TEXT PRIMARY KEY NOT NULL,
+    -- 配置值统一保存为 JSON 文本，由 Rust 层按类型解析和校验。
+    value_json TEXT NOT NULL
+);
