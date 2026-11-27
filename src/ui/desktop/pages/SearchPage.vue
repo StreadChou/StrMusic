@@ -1,9 +1,9 @@
 <script setup>
+import { computed } from "vue";
 import { searchPlatforms } from "../../../logic/searchService";
 import { useSearchResults } from "../../../logic/useSearchResults";
-import { usePlayerStore } from "../../../logic/playerStore";
-import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
+import TrackTable from "../components/TrackTable.vue";
 
 const props = defineProps({
   query: { type: String, required: true },
@@ -11,17 +11,16 @@ const props = defineProps({
   searchType: { type: String, required: true },
 });
 const emit = defineEmits(["search", "open-playlist"]);
-const player = usePlayerStore();
 const { page, loading, error, result, totalPages, changePage, retry } = useSearchResults(
   () => props.query,
   () => props.source,
   () => props.searchType,
 );
-function formatDuration(seconds) {
-  const value = Number(seconds) || 0;
-  if (!value) return "—";
-  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
-}
+const sequenceStart = computed(() => {
+  const pageSize = Number(result.value?.page_size) || 20;
+  const currentPage = Math.max(Number(page.value) || 1, 1);
+  return (currentPage - 1) * pageSize + 1;
+});
 </script>
 
 <template>
@@ -51,35 +50,8 @@ function formatDuration(seconds) {
     <div v-if="loading" class="search-state" role="status"><q-spinner-dots color="primary" size="32px" /><span>正在搜索音乐平台…</span></div>
     <div v-else-if="error" class="search-state search-state-error"><span role="alert">{{ error }}</span><button type="button" @click="retry">重试</button></div>
     <div v-else-if="!result || (searchType === 'music' ? !result.items.length : !result.playlists.length)" class="search-state" role="status">没有找到匹配的{{ searchType === 'music' ? '歌曲' : '歌单' }}</div>
-    <section v-else-if="searchType === 'music'" class="search-results" aria-label="歌曲列表" tabindex="0">
-      <table class="search-result-table">
-        <thead>
-          <tr>
-            <th scope="col" class="search-title-column">标题</th>
-            <th scope="col">歌手</th>
-            <th scope="col">专辑</th>
-            <th scope="col" class="search-like-column" title="喜欢功能暂未开放">喜欢</th>
-            <th scope="col" class="search-duration-column">时长</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="item in result.items" :key="`${item.source}-${item.id}`" class="search-song-row" :class="{ 'search-song-row--active': player.currentTrack?.id === item.id && player.currentTrack?.source === item.source }" @click="player.play(item)">
-            <td>
-              <div class="search-song">
-                <button type="button" class="search-song-play" aria-label="加入并播放" @click.stop="player.play(item)"><SearchCover :cover="item.cover" /><span class="search-song-play-icon"><DesktopIcon name="play" /></span></button>
-                <div class="search-song-text">
-                  <strong :title="item.title">{{ item.title }}</strong>
-                  <span v-if="item.album" class="search-song-album" aria-hidden="true">{{ item.album }}</span>
-                </div>
-              </div>
-            </td>
-            <td :title="item.artist">{{ item.artist || "未知歌手" }}</td>
-            <td :title="item.album">{{ item.album || "未知专辑" }}</td>
-            <td class="search-like-column"><DesktopIcon name="heart" /></td>
-            <td class="search-duration-column">{{ formatDuration(item.duration_seconds) }}</td>
-          </tr>
-        </tbody>
-      </table>
+    <section v-else-if="searchType === 'music'" class="search-track-results" aria-label="歌曲列表">
+      <TrackTable :rows="result.items" :sequence-start="sequenceStart" aria-label="歌曲列表" />
     </section>
     <section v-else class="search-results" aria-label="歌单列表" tabindex="0">
       <div class="search-playlist-grid">
