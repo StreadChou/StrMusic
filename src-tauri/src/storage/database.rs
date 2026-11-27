@@ -97,7 +97,8 @@ impl Database {
     pub fn user_library(&self) -> Result<UserLibrary, StorageError> {
         let connection = self.connection()?;
         let liked_playlist = liked_playlist(&connection)?;
-        let liked_tracks = list_user_tracks(&connection, liked_playlist.id)?;
+        let liked_tracks =
+            list_user_tracks(&connection, liked_playlist.id, UserTrackOrder::AddedAtDesc)?;
         let playlists = list_custom_playlists(&connection)?;
         Ok(UserLibrary {
             liked_playlist,
@@ -109,7 +110,12 @@ impl Database {
     pub fn user_playlist(&self, id: i64) -> Result<UserPlaylistDetail, StorageError> {
         let connection = self.connection()?;
         let playlist = user_playlist_by_id(&connection, id)?;
-        let tracks = list_user_tracks(&connection, playlist.id)?;
+        let order = if playlist.kind == UserPlaylistKind::Liked {
+            UserTrackOrder::AddedAtDesc
+        } else {
+            UserTrackOrder::Playlist
+        };
+        let tracks = list_user_tracks(&connection, playlist.id, order)?;
         Ok(UserPlaylistDetail { playlist, tracks })
     }
 
@@ -273,7 +279,7 @@ impl Database {
         }
         transaction.commit()?;
         let playlist = user_playlist_by_id(&connection, playlist_id)?;
-        let tracks = list_user_tracks(&connection, playlist_id)?;
+        let tracks = list_user_tracks(&connection, playlist_id, UserTrackOrder::Playlist)?;
         Ok(UserPlaylistDetail { playlist, tracks })
     }
 
@@ -632,13 +638,24 @@ fn user_playlist_by_id(connection: &Connection, id: i64) -> Result<UserPlaylist,
         .ok_or_else(|| StorageError::InvalidInput("歌单不存在".to_owned()))
 }
 
+#[derive(Clone, Copy)]
+enum UserTrackOrder {
+    Playlist,
+    AddedAtDesc,
+}
+
 fn list_user_tracks(
     connection: &Connection,
     playlist_id: i64,
+    order: UserTrackOrder,
 ) -> Result<Vec<UserTrack>, StorageError> {
-    let mut statement = connection.prepare(
-        "SELECT id, provider_id, track_id, title, artist, album, duration_seconds, cover_ref, playback_ref, added_at FROM user_playlist_tracks WHERE playlist_id = ?1 ORDER BY sort_order ASC, id ASC",
-    )?;
+    let order = match order {
+        UserTrackOrder::Playlist => "sort_order ASC, id ASC",
+        UserTrackOrder::AddedAtDesc => "added_at DESC, id DESC",
+    };
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, provider_id, track_id, title, artist, album, duration_seconds, cover_ref, playback_ref, added_at FROM user_playlist_tracks WHERE playlist_id = ?1 ORDER BY {order}"
+    ))?;
     let rows = statement.query_map([playlist_id], user_track_from_row)?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StorageError::from)
@@ -1137,11 +1154,49 @@ mod tests {
         assert!(liked.liked);
         assert_eq!(liked.playlist.track_count, 1);
         assert_eq!(liked.playlist.cover, Some(cover.clone()));
+
+        for (id, title) in [("track-2", "第二首"), ("track-3", "第三首")] {
+            database
+                .toggle_liked_track(ToggleLikedTrackRequest {
+                    track: UserTrackInput {
+                        provider_id: "kw".to_owned(),
+                        track_id: id.to_owned(),
+                        title: title.to_owned(),
+                        artist: "歌手".to_owned(),
+                        album: "专辑".to_owned(),
+                        duration_seconds: 200,
+                        cover: None,
+                        playback: None,
+                    },
+                })
+                .expect("like additional track");
+        }
+        let liked_library = database.user_library().expect("liked library");
+        assert_eq!(
+            liked_library
+                .liked_tracks
+                .iter()
+                .map(|track| track.track_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["track-3", "track-2", "track-1"]
+        );
+        let liked_detail = database
+            .user_playlist(liked_library.liked_playlist.id)
+            .expect("liked playlist detail");
+        assert_eq!(
+            liked_detail
+                .tracks
+                .iter()
+                .map(|track| track.track_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["track-3", "track-2", "track-1"]
+        );
+
         let unliked = database
             .toggle_liked_track(ToggleLikedTrackRequest { track: first_track })
             .expect("unlike track");
         assert!(!unliked.liked);
-        assert_eq!(unliked.playlist.track_count, 0);
+        assert_eq!(unliked.playlist.track_count, 2);
 
         let png_cover = "data:image/png;base64,iVBORw0KGgo=".to_owned();
         let with_cover = database
@@ -1195,6 +1250,14 @@ mod tests {
             })
             .expect("fork playlist");
         assert_eq!(forked.playlist.track_count, 2);
+        assert_eq!(
+            forked
+                .tracks
+                .iter()
+                .map(|track| track.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["A", "B"]
+        );
         assert_eq!(
             forked.playlist.cover,
             Some(json_cover("https://img1.kuwo.cn/b.jpg"))

@@ -253,8 +253,8 @@ export async function toggleTrackLike(track) {
     });
     if (result.liked) {
       likedTracks.value = [
-        ...likedTracks.value.filter((item) => trackKey(item) !== key),
         normalized,
+        ...likedTracks.value.filter((item) => trackKey(item) !== key),
       ];
     } else {
       likedTracks.value = likedTracks.value.filter((item) => trackKey(item) !== key);

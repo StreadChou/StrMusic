@@ -113,6 +113,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ## Tauri 与安全
 
 - 遵循 Tauri v2 的 capability/permission 模型，只为实际使用的命令和 API 开放最小权限。
+- 应用内固定外部链接（例如 LX Music 音乐源仓库）通过 `tauri-plugin-opener` 交给系统默认浏览器打开，capability 必须按完整 URL 限定；不得开放通用外链或 Shell 权限。
 - 新增文件系统、网络、Shell 或系统集成能力时，同步更新 `capabilities` 配置并说明用途。
 - 不要为了绕过权限问题而放宽整个应用的访问范围。
 - 保持内容安全策略（CSP）合理；通过 Tauri asset protocol 加载本地媒体时，限制可访问目录。

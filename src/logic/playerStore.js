@@ -3,7 +3,7 @@ import { resolveMusicUrl } from "./playbackService";
 
 const navigationItems = [
   { id: "home", label: "主页", icon: "home" },
-  { id: "library", label: "我的音乐", icon: "library_music" },
+  { id: "library", label: "我的歌单", icon: "library_music" },
   { id: "playlists", label: "歌单广场", icon: "playlist" },
   { id: "rankings", label: "排行榜", icon: "ranking" },
   { id: "music-sources", label: "音乐源", icon: "source" },
