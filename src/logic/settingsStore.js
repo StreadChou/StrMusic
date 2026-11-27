@@ -8,6 +8,7 @@ import {
 } from "./platformRegistry";
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_LYRIC_SETTINGS,
   loadAppSettings,
   persistAppSettings,
   settingsStorageAvailable,
@@ -15,11 +16,13 @@ import {
 
 const supportedLocales = new Set(["zh-CN", "zh-TW", "en-US", "ko-KR", "ja-JP"]);
 const supportedWindowControlStyles = new Set(["windows", "macos"]);
+const lyricSettingKeys = new Set(Object.keys(DEFAULT_LYRIC_SETTINGS));
 const systemWindowControlStyle = detectSystemWindowControlStyle();
 const state = reactive({
   locale: DEFAULT_APP_SETTINGS.locale,
   platformNames: { ...defaultPlatformNames },
   windowControlStyle: null,
+  lyrics: { ...DEFAULT_LYRIC_SETTINGS },
   loaded: false,
   loading: false,
   saving: false,
@@ -55,6 +58,14 @@ function applyWindowControlStyle() {
   document.documentElement.dataset.windowControlStyle = effectiveWindowControlStyle();
 }
 
+function normalizeLyricSettings(settings) {
+  const normalized = {};
+  for (const key of lyricSettingKeys) {
+    normalized[key] = Boolean(settings?.[key]);
+  }
+  return normalized;
+}
+
 function applySettings(settings) {
   const locale = supportedLocales.has(settings?.locale)
     ? settings.locale
@@ -62,6 +73,7 @@ function applySettings(settings) {
   state.locale = locale;
   state.platformNames = platformNamesOrDefaults(settings?.platformNames);
   state.windowControlStyle = normalizeWindowControlStyle(settings?.windowControlStyle);
+  state.lyrics = normalizeLyricSettings(settings?.lyrics);
   document.documentElement.lang = locale;
   applyWindowControlStyle();
 }
@@ -107,6 +119,7 @@ async function setLocale(locale) {
     locale: state.locale,
     platformNames: state.platformNames,
     windowControlStyle: state.windowControlStyle,
+    lyrics: { ...state.lyrics },
   };
   state.locale = locale;
   state.saving = true;
@@ -189,6 +202,34 @@ async function setPlatformName(platformId, value) {
   });
 }
 
+async function setLyricSetting(key, enabled) {
+  if (!lyricSettingKeys.has(key)) {
+    throw new Error(`未知的歌词设置「${key}」`);
+  }
+  const value = Boolean(enabled);
+  if (state.lyrics[key] === value) return state.lyrics;
+  if (!desktopAvailable) {
+    throw new Error("浏览器调试模式不会保存应用设置");
+  }
+
+  const previousLyrics = { ...state.lyrics };
+  const nextLyrics = { ...state.lyrics, [key]: value };
+  state.lyrics = nextLyrics;
+  state.saving = true;
+  state.error = "";
+
+  try {
+    applySettings(await persistAppSettings({ lyrics: nextLyrics }));
+    return state.lyrics;
+  } catch (cause) {
+    state.lyrics = previousLyrics;
+    state.error = errorMessage(cause, "歌词设置保存失败");
+    throw cause;
+  } finally {
+    state.saving = false;
+  }
+}
+
 async function resetPlatformNames(kind = "default") {
   const names = kind === "original" ? originalPlatformNames : defaultPlatformNames;
   const unchanged = Object.entries(names).every(
@@ -205,12 +246,14 @@ export function useSettingsStore() {
     setLocale,
     platformDisplayName,
     setWindowControlStyle,
+    setLyricSetting,
     setPlatformName,
     resetPlatformNames,
     get locale() { return state.locale; },
     get platformNames() { return state.platformNames; },
     get windowControlStyle() { return effectiveWindowControlStyle(); },
     get windowControlStyleIsDefault() { return state.windowControlStyle === null; },
+    get lyrics() { return state.lyrics; },
     get loaded() { return state.loaded; },
     get loading() { return state.loading; },
     get saving() { return state.saving; },

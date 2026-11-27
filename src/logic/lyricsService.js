@@ -4,20 +4,44 @@ const lyricsCache = new Map();
 const pendingRequests = new Map();
 const maxCachedLyrics = 80;
 
-function lyricsKey(track) {
+export function lyricsKey(track) {
   if (!track?.source || track.id == null) return "";
   return `${track.source}:${track.id}:${track.playback?.hash || ""}`;
 }
 
+function normalizeWords(line, timeMs) {
+  if (!Array.isArray(line?.words)) return [];
+  return line.words
+    .map((word) => ({
+      timeMs: Math.max(timeMs, Math.round(Number(word?.timeMs) || timeMs)),
+      durationMs: Math.max(0, Math.round(Number(word?.durationMs) || 0)),
+      text: String(word?.text ?? ""),
+    }))
+    .filter((word) => word.text && word.text.trim())
+    .sort((left, right) => left.timeMs - right.timeMs);
+}
+
+export function normalizeLyricLines(lines) {
+  if (!Array.isArray(lines)) return [];
+  return lines
+    .map((line) => {
+      const timeMs = Math.max(0, Math.round(Number(line?.timeMs) || 0));
+      const translation = String(line?.translation || "").trim();
+      const romanization = String(line?.romanization || "").trim();
+      return {
+        timeMs,
+        text: String(line?.text || "").trim(),
+        translation,
+        romanization,
+        words: normalizeWords(line, timeMs),
+      };
+    })
+    .filter((line) => line.text)
+    .sort((left, right) => left.timeMs - right.timeMs);
+}
+
 function normalizeLyrics(response) {
-  const lines = Array.isArray(response?.lines)
-    ? response.lines
-        .map((line) => ({
-          timeMs: Math.max(0, Math.round(Number(line?.timeMs) || 0)),
-          text: String(line?.text || "").trim(),
-        }))
-        .filter((line) => line.text)
-    : [];
+  const lines = normalizeLyricLines(response?.lines);
   return {
     source: String(response?.source || ""),
     sourceName: String(response?.sourceName || ""),

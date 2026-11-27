@@ -1,6 +1,6 @@
 use super::{
     error::StorageError,
-    models::{AppSettings, UpdateAppSettingsRequest, WindowControlStyle},
+    models::{AppSettings, LyricSettings, UpdateAppSettingsRequest, WindowControlStyle},
 };
 use crate::locale;
 use crate::platform_names::{default_display_names, normalize_platform_name};
@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 const LOCALE_KEY: &str = "general.locale";
 const PLATFORM_NAMES_KEY: &str = "platforms.display_names";
 const WINDOW_CONTROL_STYLE_KEY: &str = "general.window_control_style";
+const LYRICS_KEY: &str = "lyrics.settings";
 
 pub(super) fn load(connection: &Connection) -> Result<AppSettings, StorageError> {
     let stored_locale = connection
@@ -36,7 +37,28 @@ pub(super) fn load(connection: &Connection) -> Result<AppSettings, StorageError>
         locale: locale::resolve(stored_locale.as_deref()),
         platform_names: load_platform_names(connection)?,
         window_control_style: load_window_control_style(connection)?,
+        lyrics: load_lyrics(connection)?,
     })
+}
+
+fn load_lyrics(connection: &Connection) -> Result<LyricSettings, StorageError> {
+    let stored = connection
+        .query_row(
+            "SELECT value_json FROM app_settings WHERE key = ?1",
+            [LYRICS_KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(raw) = stored else {
+        return Ok(LyricSettings::default());
+    };
+    match serde_json::from_str::<LyricSettings>(&raw) {
+        Ok(settings) => Ok(settings),
+        Err(error) => {
+            eprintln!("ignoring invalid lyric settings: {error}");
+            Ok(LyricSettings::default())
+        }
+    }
 }
 
 fn load_window_control_style(
@@ -115,8 +137,13 @@ pub(super) fn update(
         .map(|requested| update_platform_names(connection, requested))
         .transpose()?;
     let window_control_style = request.window_control_style;
+    let lyrics = request.lyrics;
 
-    if locale.is_some() || platform_names.is_some() || window_control_style.is_some() {
+    if locale.is_some()
+        || platform_names.is_some()
+        || window_control_style.is_some()
+        || lyrics.is_some()
+    {
         let transaction = connection.unchecked_transaction()?;
         if let Some(locale) = locale {
             let value_json = serde_json::to_string(&locale)
@@ -140,6 +167,14 @@ pub(super) fn update(
             transaction.execute(
                 "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
                 params![WINDOW_CONTROL_STYLE_KEY, value_json],
+            )?;
+        }
+        if let Some(lyrics) = lyrics {
+            let value_json = serde_json::to_string(&lyrics)
+                .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
+            transaction.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![LYRICS_KEY, value_json],
             )?;
         }
         transaction.commit()?;

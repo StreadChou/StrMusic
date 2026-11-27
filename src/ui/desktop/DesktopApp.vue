@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { useDesktopWindow } from "./useDesktopWindow";
 import { usePlayerStore } from "../../logic/playerStore";
+import { useStatusBarLyrics } from "../../logic/useStatusBarLyrics";
 import { defaultSearchSource, defaultSearchType, loadSearchCover, searchPlatforms } from "../../logic/searchService";
 import { discoverPlaylists } from "../../logic/playlistService";
 import { favoriteToPlaylist, loadFavoritePlaylists, useFavoritePlaylists } from "../../logic/favoritePlaylistStore";
@@ -22,6 +23,7 @@ import UserLibraryPage from "./pages/UserLibraryPage.vue";
 import UserPlaylistPage from "./pages/UserPlaylistPage.vue";
 
 const player = usePlayerStore();
+useStatusBarLyrics(player);
 const { visibleFavorites } = useFavoritePlaylists();
 const userLibrary = useUserLibrary();
 const {

@@ -992,6 +992,8 @@ mod tests {
             Some("ICQ音乐")
         );
         assert_eq!(detected.window_control_style, None);
+        assert_eq!(detected.lyrics, LyricSettings::default());
+        assert!(detected.lyrics.show_translation);
         let connection = database.connection().expect("settings persistence");
         let stored_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM app_settings", [], |row| row.get(0))
@@ -1004,6 +1006,7 @@ mod tests {
                 locale: Some("en-US".to_owned()),
                 platform_names: None,
                 window_control_style: None,
+                lyrics: None,
             })
             .expect("update settings");
         assert_eq!(updated.locale, "en-US");
@@ -1018,6 +1021,7 @@ mod tests {
                 locale: None,
                 platform_names: None,
                 window_control_style: Some(WindowControlStyle::Macos),
+                lyrics: None,
             })
             .expect("save window control style");
         assert_eq!(
@@ -1025,12 +1029,32 @@ mod tests {
             Some(WindowControlStyle::Macos)
         );
 
+        let lyric_settings = LyricSettings {
+            show_translation: true,
+            show_romanization: true,
+            swap_translation_and_romanization: true,
+            karaoke: true,
+            playback_traditional: true,
+            download_traditional: true,
+            status_bar: true,
+        };
+        let updated = database
+            .update_app_settings(UpdateAppSettingsRequest {
+                locale: None,
+                platform_names: None,
+                window_control_style: None,
+                lyrics: Some(lyric_settings.clone()),
+            })
+            .expect("save lyric settings");
+        assert_eq!(updated.lyrics, lyric_settings);
+
         assert!(
             database
                 .update_app_settings(UpdateAppSettingsRequest {
                     locale: Some("fr-FR".to_owned()),
                     platform_names: None,
                     window_control_style: None,
+                    lyrics: None,
                 })
                 .is_err()
         );
@@ -1050,6 +1074,7 @@ mod tests {
                 locale: None,
                 platform_names: Some(platform_names),
                 window_control_style: None,
+                lyrics: None,
             })
             .expect("save platform names");
         drop(database);
@@ -1057,6 +1082,7 @@ mod tests {
         let database = Database::open(&path).expect("reopen database");
         let stored = database.get_app_settings().expect("reloaded settings");
         assert_eq!(stored.window_control_style, Some(WindowControlStyle::Macos));
+        assert_eq!(stored.lyrics, lyric_settings);
         assert_eq!(
             stored.platform_names.get("kw").map(String::as_str),
             Some("我的音乐")
@@ -1074,6 +1100,7 @@ mod tests {
                         "  ".to_owned(),
                     )])),
                     window_control_style: None,
+                    lyrics: None,
                 })
                 .is_err()
         );
@@ -1086,6 +1113,7 @@ mod tests {
                         "未知平台".to_owned(),
                     )])),
                     window_control_style: None,
+                    lyrics: None,
                 })
                 .is_err()
         );
@@ -1112,6 +1140,21 @@ mod tests {
                 .expect("fallback window style")
                 .window_control_style,
             None
+        );
+        let connection = database.connection().expect("settings persistence");
+        connection
+            .execute(
+                "UPDATE app_settings SET value_json = ?1 WHERE key = ?2",
+                params!["{\"karaoke\":\"yes\"}", "lyrics.settings"],
+            )
+            .expect("store invalid lyric settings");
+        drop(connection);
+        assert_eq!(
+            database
+                .get_app_settings()
+                .expect("fallback lyric settings")
+                .lyrics,
+            LyricSettings::default()
         );
 
         drop(database);
