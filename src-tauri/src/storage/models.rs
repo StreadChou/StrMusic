@@ -1,16 +1,21 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub locale: String,
+    pub platform_names: BTreeMap<String, String>,
+    pub window_control_style: Option<WindowControlStyle>,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             locale: crate::locale::DEFAULT_LOCALE.to_owned(),
+            platform_names: crate::platform_names::default_display_names(),
+            window_control_style: None,
         }
     }
 }
@@ -19,6 +24,15 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAppSettingsRequest {
     pub locale: Option<String>,
+    pub platform_names: Option<BTreeMap<String, String>>,
+    pub window_control_style: Option<WindowControlStyle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowControlStyle {
+    Windows,
+    Macos,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

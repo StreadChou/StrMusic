@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { searchPlatforms } from "./searchService";
+import { platformDisplayName } from "./settingsStore";
 
 const previewBoardNames = Object.freeze({
   kw: ["飙升榜", "热歌榜", "新歌榜", "华语榜", "经典怀旧榜"],
@@ -25,7 +25,7 @@ const previewTrackTitles = [
 ];
 
 function platformName(source) {
-  return searchPlatforms.find((platform) => platform.id === source)?.label || source;
+  return platformDisplayName(source, source);
 }
 
 function previewBoards(source) {

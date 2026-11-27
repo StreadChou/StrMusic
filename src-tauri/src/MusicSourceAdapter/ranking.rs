@@ -146,7 +146,7 @@ async fn fetch_json(request: RequestBuilder, action: &str) -> Result<Value, Stri
 }
 
 async fn kuwo_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
-    let body = fetch_json(client.get(KUWO_BOARD_LIST_URL), "酷我榜单目录请求").await?;
+    let body = fetch_json(client.get(KUWO_BOARD_LIST_URL), "榜单目录请求").await?;
     let mut boards = Vec::new();
     let mut seen = HashSet::new();
     collect_kuwo_boards(&body["child"], &mut seen, &mut boards);
@@ -197,12 +197,12 @@ async fn kugou_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
             ("area_code", "1"),
             ("withsong", "1"),
         ]),
-        "酷狗榜单目录请求",
+        "榜单目录请求",
     )
     .await?;
     let rows = body["data"]["info"]
         .as_array()
-        .ok_or_else(|| "酷狗音乐未返回榜单目录".to_owned())?;
+        .ok_or_else(|| "当前平台未返回榜单目录".to_owned())?;
     let mut seen = HashSet::new();
     Ok(rows
         .iter()
@@ -229,13 +229,13 @@ async fn kugou_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
 }
 
 async fn qq_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
-    let body = fetch_json(client.get(QQ_BOARD_LIST_URL), "QQ 音乐榜单目录请求").await?;
+    let body = fetch_json(client.get(QQ_BOARD_LIST_URL), "榜单目录请求").await?;
     if body["code"].as_u64() != Some(0) {
-        return Err("QQ 音乐未返回榜单目录".to_owned());
+        return Err("当前平台未返回榜单目录".to_owned());
     }
     let rows = body["data"]["topList"]
         .as_array()
-        .ok_or_else(|| "QQ 音乐未返回榜单目录".to_owned())?;
+        .ok_or_else(|| "当前平台未返回榜单目录".to_owned())?;
     let mut seen = HashSet::new();
     Ok(rows
         .iter()
@@ -259,13 +259,13 @@ async fn qq_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
 }
 
 async fn netease_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
-    let body = fetch_json(client.get(NETEASE_BOARD_LIST_URL), "网易云榜单目录请求").await?;
+    let body = fetch_json(client.get(NETEASE_BOARD_LIST_URL), "榜单目录请求").await?;
     if body["code"].as_u64() != Some(200) {
-        return Err("网易云音乐未返回榜单目录".to_owned());
+        return Err("当前平台未返回榜单目录".to_owned());
     }
     let rows = body["list"]
         .as_array()
-        .ok_or_else(|| "网易云音乐未返回榜单目录".to_owned())?;
+        .ok_or_else(|| "当前平台未返回榜单目录".to_owned())?;
     let mut seen = HashSet::new();
     Ok(rows
         .iter()
@@ -294,11 +294,11 @@ async fn migu_boards(client: &Client) -> Result<Vec<RankingBoard>, String> {
             .get(MIGU_BOARD_LIST_URL)
             .header(REFERER, "https://app.c.nf.migu.cn/")
             .header("channel", "0146921"),
-        "咪咕榜单目录请求",
+        "榜单目录请求",
     )
     .await?;
     if body["code"].as_str() != Some("000000") {
-        return Err("咪咕音乐未返回榜单目录".to_owned());
+        return Err("当前平台未返回榜单目录".to_owned());
     }
     let mut boards = Vec::new();
     let mut seen = HashSet::new();
@@ -354,12 +354,12 @@ async fn kuwo_tracks(
             ("pcmp4", "1"),
             ("isbang", "1"),
         ]),
-        "酷我榜单曲目请求",
+        "榜单曲目请求",
     )
     .await?;
     let rows = body["musiclist"]
         .as_array()
-        .ok_or_else(|| "酷我榜单不存在或暂不可用".to_owned())?;
+        .ok_or_else(|| "当前平台榜单不存在或暂不可用".to_owned())?;
     let offset = (page - 1) * page_size;
     let tracks = rows
         .iter()
@@ -406,15 +406,15 @@ async fn kugou_tracks(
             ("with_res_tag", "0"),
             ("show_portrait_mv", "1"),
         ]),
-        "酷狗榜单曲目请求",
+        "榜单曲目请求",
     )
     .await?;
     if body["errcode"].as_u64() != Some(0) {
-        return Err("酷狗榜单不存在或暂不可用".to_owned());
+        return Err("当前平台榜单不存在或暂不可用".to_owned());
     }
     let rows = body["data"]["info"]
         .as_array()
-        .ok_or_else(|| "酷狗榜单不存在或暂不可用".to_owned())?;
+        .ok_or_else(|| "当前平台榜单不存在或暂不可用".to_owned())?;
     let offset = (page - 1) * page_size;
     let tracks = rows
         .iter()
@@ -478,15 +478,15 @@ async fn qq_tracks(
             ("num", "300"),
             ("song_begin", "0"),
         ]),
-        "QQ 音乐榜单曲目请求",
+        "榜单曲目请求",
     )
     .await?;
     if body["code"].as_u64() != Some(0) {
-        return Err("QQ 音乐榜单不存在或暂不可用".to_owned());
+        return Err("当前平台榜单不存在或暂不可用".to_owned());
     }
     let rows = body["songlist"]
         .as_array()
-        .ok_or_else(|| "QQ 音乐榜单不存在或暂不可用".to_owned())?;
+        .ok_or_else(|| "当前平台榜单不存在或暂不可用".to_owned())?;
     let all_tracks = rows
         .iter()
         .enumerate()
@@ -542,13 +542,13 @@ async fn netease_tracks(
         client
             .get(NETEASE_BOARD_DETAIL_URL)
             .query(&[("id", board_id)]),
-        "网易云榜单曲目请求",
+        "榜单曲目请求",
     )
     .await?;
     let result = &body["result"];
     let rows = result["tracks"]
         .as_array()
-        .ok_or_else(|| "网易云榜单不存在、未公开或暂不可用".to_owned())?;
+        .ok_or_else(|| "当前平台榜单不存在、未公开或暂不可用".to_owned())?;
     let all_tracks = rows
         .iter()
         .enumerate()
@@ -600,15 +600,15 @@ async fn migu_tracks(
             .query(&[("columnId", board_id), ("needAll", "0")])
             .header(REFERER, "https://app.c.nf.migu.cn/")
             .header("channel", "0146921"),
-        "咪咕榜单曲目请求",
+        "榜单曲目请求",
     )
     .await?;
     if body["code"].as_str() != Some("000000") {
-        return Err("咪咕榜单不存在或暂不可用".to_owned());
+        return Err("当前平台榜单不存在或暂不可用".to_owned());
     }
     let contents = body["columnInfo"]["contents"]
         .as_array()
-        .ok_or_else(|| "咪咕榜单不存在或暂不可用".to_owned())?;
+        .ok_or_else(|| "当前平台榜单不存在或暂不可用".to_owned())?;
     let all_tracks = contents
         .iter()
         .enumerate()
@@ -769,14 +769,8 @@ fn valid_board_id(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-const fn source_name(source: SourceId) -> &'static str {
-    match source {
-        SourceId::Kuwo => "酷我音乐",
-        SourceId::Kugou => "酷狗音乐",
-        SourceId::Qq => "QQ 音乐",
-        SourceId::Netease => "网易云音乐",
-        SourceId::Migu => "咪咕音乐",
-    }
+fn source_name(source: SourceId) -> &'static str {
+    crate::platform_names::default_display_name(source.as_id()).unwrap_or("音乐平台")
 }
 
 #[cfg(test)]

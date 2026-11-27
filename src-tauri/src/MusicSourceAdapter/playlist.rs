@@ -138,12 +138,12 @@ async fn netease_tracks(client: &Client, id: &str, page: u32) -> Result<TrackPag
     let request = client
         .get("https://music.163.com/api/v3/playlist/detail")
         .query(&[("id", id), ("n", "0"), ("s", "0")]);
-    let response: PlaylistResponse = serde_json::from_slice(&read_body(request).await?)
-        .map_err(|_| "无法解析网易云歌单曲目编号")?;
+    let response: PlaylistResponse =
+        serde_json::from_slice(&read_body(request).await?).map_err(|_| "无法解析歌单曲目编号")?;
     let manifest = response
         .playlist
         .filter(|_| response.code == 200)
-        .ok_or("网易云歌单不存在、未公开或暂不可用")?;
+        .ok_or("歌单不存在、未公开或暂不可用")?;
     let start = (page as usize - 1) * TRACKS_PER_PAGE;
     let mut tracks = Vec::new();
     let end = (start + TRACKS_PER_PAGE).min(manifest.track_ids.len());
@@ -153,16 +153,16 @@ async fn netease_tracks(client: &Client, id: &str, page: u32) -> Result<TrackPag
         .unwrap_or_default()
         .chunks(DETAIL_BATCH)
     {
-        let ids = serde_json::to_string(batch).map_err(|_| "无法生成网易云曲目请求")?;
+        let ids = serde_json::to_string(batch).map_err(|_| "无法生成曲目请求")?;
         let request = client
             .get("https://music.163.com/api/v3/song/detail")
             .query(&[("c", ids)]);
-        let response: Value = serde_json::from_slice(&read_body(request).await?)
-            .map_err(|_| "无法解析网易云歌曲详情")?;
+        let response: Value =
+            serde_json::from_slice(&read_body(request).await?).map_err(|_| "无法解析歌曲详情")?;
         let songs = response["songs"]
             .as_array()
             .filter(|_| response["code"] == 200)
-            .ok_or("网易云歌曲详情暂不可用")?;
+            .ok_or("歌曲详情暂不可用")?;
         let by_id: HashMap<_, _> = songs
             .iter()
             .filter_map(|song| Some((song["id"].as_u64()?, song)))
@@ -185,7 +185,7 @@ fn parse_list(source: SourceId, body: &[u8]) -> Result<(Vec<Value>, Option<u32>)
     let (list_path, total) = match source {
         SourceId::Kugou if json["errcode"] == 0 => (
             "/data/info",
-            Some(parse_u32(&json["data"]["total"]).ok_or("酷狗未返回歌单总数")?),
+            Some(parse_u32(&json["data"]["total"]).ok_or("平台未返回歌单总数")?),
         ),
         SourceId::Kuwo if json["result"] == "ok" => ("/musiclist", parse_u32(&json["total"])),
         SourceId::Migu if json["code"] == "000000" => {

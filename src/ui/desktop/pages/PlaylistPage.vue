@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { useFavoritePlaylists } from "../../../logic/favoritePlaylistStore";
 import { loadAllPlaylistTracks } from "../../../logic/playlistService";
 import { loadSearchCover } from "../../../logic/searchService";
+import { platformDisplayName } from "../../../logic/settingsStore";
 import { usePlaylistTracks } from "../../../logic/usePlaylistTracks";
 import { usePlayerStore } from "../../../logic/playerStore";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
@@ -16,12 +17,15 @@ const player = usePlayerStore();
 const library = useUserLibrary();
 const { isFavoritePlaylist, toggleFavoritePlaylist } = useFavoritePlaylists();
 const favorite = computed(() => isFavoritePlaylist(props.playlist));
+const sourceLabel = computed(
+  () => platformDisplayName(props.playlist.source, props.playlist.source_name || "在线音乐"),
+);
 const favoriteLoading = ref(false);
 const favoriteError = ref("");
 const forkLoading = ref(false);
 const forkError = ref("");
 function toTrack(track) {
-  return { ...track, source: props.playlist.source, source_name: props.playlist.source_name };
+  return { ...track, source: props.playlist.source, source_name: sourceLabel.value };
 }
 function playAll() {
   if (tracks.value.length) player.setQueue(tracks.value.map(toTrack), { index: 0, autoplay: true });
@@ -91,7 +95,7 @@ async function forkPlaylist() {
     const allTracks = (result.tracks || []).map((track) => ({
       ...track,
       source: props.playlist.source,
-      source_name: props.playlist.source_name,
+      source_name: sourceLabel.value,
     }));
     const coverData = await resolveForkCover(allTracks);
     const detail = await library.forkPlaylist({
@@ -122,7 +126,7 @@ async function forkPlaylist() {
     <header class="playlist-hero">
       <div class="hero-art"><img v-if="image" :src="image" alt="" /><DesktopIcon v-else name="playlist" /></div>
       <div class="hero-info">
-        <small>{{ playlist.source_name }} · 歌单</small>
+        <small>{{ sourceLabel }} · 歌单</small>
         <h1>{{ playlist.title }}</h1>
         <p v-if="playlist.description" class="hero-description" :title="playlist.description">{{ playlist.description }}</p>
         <p class="hero-meta">{{ playlist.author || '未知创建者' }}<span v-if="playlist.song_count"> · {{ playlist.song_count }} 首歌曲</span></p>
@@ -135,7 +139,7 @@ async function forkPlaylist() {
         <p v-if="forkError" class="favorite-error" role="alert">{{ forkError }}</p>
       </div>
     </header>
-    <TrackTable v-if="tracks.length" class="playlist-track-table" :rows="tracks" :source="playlist.source" :source-name="playlist.source_name" aria-label="歌单曲目" />
+    <TrackTable v-if="tracks.length" class="playlist-track-table" :rows="tracks" :source="playlist.source" :source-name="sourceLabel" aria-label="歌单曲目" />
     <div class="track-status" aria-live="polite">
       <span v-if="loading">正在加载曲目…</span>
       <template v-else-if="error">{{ error }} <button type="button" @click="load">重试</button></template>

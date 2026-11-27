@@ -4,6 +4,7 @@ mod app_settings;
 #[cfg(desktop)]
 mod desktop;
 mod locale;
+mod platform_names;
 mod playback;
 mod storage;
 

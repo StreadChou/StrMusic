@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { loadTrackLyrics } from "../../../logic/lyricsService";
 import { loadSearchCover } from "../../../logic/searchService";
+import { platformDisplayName } from "../../../logic/settingsStore";
 import { loadTrackCover } from "../../../logic/trackCoverService";
 import DesktopIcon from "./DesktopIcon.vue";
 import DesktopPlayerBar from "./DesktopPlayerBar.vue";
@@ -38,7 +39,10 @@ let manualScrollUntil = 0;
 
 const track = computed(() => props.player.currentTrack || null);
 const sourceLabel = computed(
-  () => lyricsSource.value || track.value?.source_name || track.value?.source || "在线音乐",
+  () => platformDisplayName(
+    track.value?.source,
+    lyricsSource.value || track.value?.source_name || "在线音乐",
+  ),
 );
 const playbackMeta = computed(() => {
   if (props.player.isLoading) return "正在解析播放地址…";
@@ -477,7 +481,7 @@ onBeforeUnmount(() => {
   gap: 14px;
 }
 .now-playing-window-controls .window-controls {
-  gap: 8px;
+  gap: var(--window-controls-gap, 8px);
 }
 .now-playing-collapse {
   display: grid;

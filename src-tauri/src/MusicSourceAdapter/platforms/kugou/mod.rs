@@ -26,7 +26,7 @@ impl MusicSourceAdapter for KugouAdapter {
         "kg"
     }
     fn name(&self) -> &'static str {
-        "酷狗音乐"
+        crate::platform_names::default_display_name(self.id()).unwrap_or("在线音乐")
     }
     async fn search(
         &self,
@@ -42,7 +42,7 @@ impl MusicSourceAdapter for KugouAdapter {
         );
         let body = self.base.get_json(&url).await?;
         if body["error_code"].as_u64() != Some(0) {
-            return Err(SearchError::InvalidResponse("酷狗搜索失败".to_string()));
+            return Err(SearchError::InvalidResponse("搜索失败".to_string()));
         }
         let data = &body["data"];
         let total = value_u32(&data["total"]);
@@ -55,7 +55,7 @@ impl MusicSourceAdapter for KugouAdapter {
         }
         let list = data["lists"]
             .as_array()
-            .ok_or_else(|| SearchError::InvalidResponse("缺少酷狗歌曲列表".to_string()))?;
+            .ok_or_else(|| SearchError::InvalidResponse("缺少歌曲列表".to_string()))?;
         let items = list
             .iter()
             .filter_map(|item| {
@@ -112,7 +112,7 @@ impl MusicSourceAdapter for KugouAdapter {
         );
         let body = self.base.get_json(&url).await?;
         if body["errcode"].as_u64() != Some(0) {
-            return Err(SearchError::InvalidResponse("酷狗歌单搜索失败".to_owned()));
+            return Err(SearchError::InvalidResponse("歌单搜索失败".to_owned()));
         }
         let data = &body["data"];
         let total = value_u32(&data["total"]);

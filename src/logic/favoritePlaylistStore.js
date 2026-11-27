@@ -5,7 +5,7 @@ import {
   removeFavoritePlaylist,
   saveFavoritePlaylist,
 } from "./userDataService";
-import { playlistSources } from "./playlistService";
+import { platformDisplayName } from "./settingsStore";
 
 const favorites = ref([]);
 const loading = ref(false);
@@ -44,7 +44,6 @@ function favoriteKey(playlist) {
 
 export function favoriteToPlaylist(favorite) {
   const normalized = normalizeFavorite(favorite);
-  const source = playlistSources.find((item) => item.id === normalized.providerId);
   return {
     id: normalized.remoteId,
     title: normalized.title,
@@ -52,7 +51,7 @@ export function favoriteToPlaylist(favorite) {
     description: normalized.description || "",
     song_count: normalized.songCount || 0,
     source: normalized.providerId,
-    source_name: source?.label || normalized.providerId,
+    source_name: platformDisplayName(normalized.providerId, normalized.providerId),
     cover: normalized.cover ? toRaw(normalized.cover) : null,
     play_count: null,
   };

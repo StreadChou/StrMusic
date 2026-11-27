@@ -267,9 +267,12 @@ watch(() => player.queueLength, (length) => {
             v-model="headerQuery"
             :can-go-back="canGoBack"
             :can-go-forward="canGoForward"
+            :native="native"
+            :maximized="maximized"
             @back="goBack"
             @forward="goForward"
             @search="openSearch"
+            @window-action="windowAction"
           />
           <HomePage
             v-if="activeNav === 'home'"

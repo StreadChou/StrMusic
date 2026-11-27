@@ -1,10 +1,17 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
+import {
+  MAX_PLATFORM_NAME_LENGTH,
+  normalizePlatformName,
+  platformDefinitions,
+} from "../../../logic/platformRegistry";
 import { useSettingsStore } from "../../../logic/settingsStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
 
 const activeTab = ref("basic");
 const settings = useSettingsStore();
+const platformDrafts = reactive({});
+const platformErrors = reactive({});
 
 const tabs = [
   {
@@ -32,8 +39,13 @@ const languageOptions = [
   { value: "ko-KR", lang: "ko", label: "한국어" },
   { value: "ja-JP", lang: "ja", label: "日本語" },
 ];
+const windowControlStyleOptions = [
+  { value: "windows", label: "Windows 样式" },
+  { value: "macos", label: "macOS 样式" },
+];
 
 const currentTab = computed(() => tabs.find((tab) => tab.id === activeTab.value) || tabs[0]);
+const platformBusy = computed(() => !settings.desktopAvailable || settings.saving);
 const language = computed({
   get: () => settings.locale,
   set: (locale) => {
@@ -47,6 +59,73 @@ const language = computed({
     });
   },
 });
+const windowControlStyle = computed({
+  get: () => settings.windowControlStyle,
+  set: (style) => {
+    void settings.setWindowControlStyle(style).catch((cause) => {
+      window.Quasar?.Notify?.create({
+        message: String(cause?.message || cause || "窗口按钮样式保存失败"),
+        type: "negative",
+        position: "top-right",
+        timeout: 3200,
+      });
+    });
+  },
+});
+
+function syncPlatformDrafts(names) {
+  for (const platform of platformDefinitions) {
+    platformDrafts[platform.id] = names?.[platform.id] || platform.defaultName;
+    platformErrors[platform.id] = "";
+  }
+}
+
+function currentPlatformName(platform) {
+  return settings.platformNames?.[platform.id] || platform.defaultName;
+}
+
+function notify(message, type = "positive") {
+  window.Quasar?.Notify?.create({
+    message,
+    type,
+    icon: false,
+    position: "top-right",
+    timeout: type === "negative" ? 4200 : 2400,
+    progress: true,
+  });
+}
+
+async function savePlatformName(platform) {
+  if (platformBusy.value) return;
+  const name = normalizePlatformName(platformDrafts[platform.id]);
+  if (!name) {
+    platformErrors[platform.id] = `显示名称不能为空，且最多 ${MAX_PLATFORM_NAME_LENGTH} 个字符`;
+    return;
+  }
+  platformDrafts[platform.id] = name;
+  platformErrors[platform.id] = "";
+  if (name === currentPlatformName(platform)) return;
+
+  try {
+    await settings.setPlatformName(platform.id, name);
+  } catch (cause) {
+    platformErrors[platform.id] = String(cause?.message || cause || "显示名称保存失败");
+  }
+}
+
+async function resetPlatformNames(kind) {
+  if (platformBusy.value) return;
+  const message = kind === "original" ? "已恢复平台原名" : "已恢复默认显示名";
+  try {
+    await settings.resetPlatformNames(kind);
+    syncPlatformDrafts(settings.platformNames);
+    notify(message);
+  } catch (cause) {
+    notify(String(cause?.message || cause || "平台显示名称重置失败"), "negative");
+  }
+}
+
+watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
 </script>
 
 <template>
@@ -106,7 +185,119 @@ const language = computed({
                 <DesktopIcon name="down" />
               </label>
             </div>
+            <div class="settings-row">
+              <div class="settings-row-copy">
+                <strong>窗口按钮样式</strong>
+                <p>设置关闭、最小化和最大化按钮的外观；缺省时按当前操作系统自动选择。</p>
+                <p v-if="!settings.desktopAvailable" class="settings-row-status">
+                  浏览器调试模式不会保存设置。
+                </p>
+                <p v-else-if="settings.saving" class="settings-row-status">正在保存…</p>
+                <p v-else-if="settings.error" class="settings-row-status settings-row-status--error">
+                  {{ settings.error }}
+                </p>
+                <p v-else-if="settings.windowControlStyleIsDefault" class="settings-row-status">
+                  当前跟随系统样式。
+                </p>
+              </div>
+              <label class="settings-select">
+                <select
+                  v-model="windowControlStyle"
+                  aria-label="窗口按钮样式"
+                  :disabled="!settings.desktopAvailable || settings.saving"
+                  :aria-busy="settings.saving"
+                >
+                  <option
+                    v-for="option in windowControlStyleOptions"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+                <DesktopIcon name="down" />
+              </label>
+            </div>
           </div>
+        </div>
+
+        <div v-else-if="activeTab === 'platforms'" class="settings-panel-body">
+          <section class="platform-settings" aria-label="平台显示名称" :aria-busy="settings.saving">
+            <header class="platform-settings-heading">
+              <div class="settings-row-copy platform-settings-copy">
+                <strong>平台显示名称</strong>
+                <p>自定义每个音乐来源在搜索、歌单、排行榜和播放界面中的名称。</p>
+                <p v-if="!settings.desktopAvailable" class="settings-row-status">
+                  浏览器调试模式不会保存设置。
+                </p>
+                <p v-else-if="settings.saving" class="settings-row-status" role="status">
+                  正在保存平台显示名称…
+                </p>
+                <p v-else-if="settings.error" class="settings-row-status settings-row-status--error" role="alert">
+                  {{ settings.error }}
+                </p>
+                <p v-else class="settings-row-status">
+                  保存后会立即应用到整个应用。
+                </p>
+              </div>
+              <div class="platform-settings-actions">
+                <button
+                  type="button"
+                  class="platform-reset-button platform-reset-button--default"
+                  :disabled="platformBusy"
+                  @mousedown.prevent
+                  @click="resetPlatformNames('default')"
+                >一键默认</button>
+                <button
+                  type="button"
+                  class="platform-reset-button"
+                  :disabled="platformBusy"
+                  @mousedown.prevent
+                  @click="resetPlatformNames('original')"
+                >一键原名</button>
+              </div>
+            </header>
+
+            <div class="platform-name-list">
+              <article
+                v-for="platform in platformDefinitions"
+                :key="platform.id"
+                class="platform-name-row"
+                :class="{ 'platform-name-row--error': platformErrors[platform.id] }"
+              >
+                <div class="platform-name-copy">
+                  <span class="platform-name-mark" aria-hidden="true"><DesktopIcon name="source" /></span>
+                  <div>
+                    <strong>{{ currentPlatformName(platform) }}</strong>
+                    <p>当前对外显示名称</p>
+                  </div>
+                </div>
+                <label class="platform-name-editor">
+                  <span>改为</span>
+                  <input
+                    v-model="platformDrafts[platform.id]"
+                    type="text"
+                    :maxlength="MAX_PLATFORM_NAME_LENGTH"
+                    :disabled="platformBusy"
+                    :aria-label="`修改${currentPlatformName(platform)}的显示名称`"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="输入显示名称"
+                    @input="platformErrors[platform.id] = ''"
+                    @blur="savePlatformName(platform)"
+                    @keydown.enter.prevent="savePlatformName(platform)"
+                  />
+                </label>
+                <p v-if="platformErrors[platform.id]" class="platform-name-error" role="alert">
+                  {{ platformErrors[platform.id] }}
+                </p>
+              </article>
+            </div>
+
+            <p class="platform-settings-footnote">
+              按 Enter 或移开输入框后自动保存；一键默认恢复预设别名，一键原名恢复各平台原始名称。
+            </p>
+          </section>
         </div>
 
         <div v-else class="settings-placeholder">
@@ -197,7 +388,9 @@ const language = computed({
 }
 .settings-panel-body { padding: 0 1px 26px; }
 .settings-group {
+  display: grid;
   max-width: 780px;
+  gap: 12px;
 }
 .settings-row {
   display: flex;
@@ -210,6 +403,7 @@ const language = computed({
   border-radius: 9px;
   background: rgba(255, 255, 255, .025);
 }
+.settings-group > .settings-row { max-width: 780px; }
 .settings-row-copy { min-width: 0; }
 .settings-row-copy strong {
   display: block;
@@ -261,6 +455,151 @@ const language = computed({
   height: 14px;
   color: var(--muted);
   pointer-events: none;
+}
+.platform-settings {
+  max-width: 780px;
+  padding: 17px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .025);
+}
+.platform-settings-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 28px;
+}
+.platform-settings-copy { min-width: 0; flex: 1; }
+.platform-settings-copy strong { font-size: 14px; }
+.platform-settings-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.platform-reset-button {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid rgba(255, 255, 255, .13);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, .045);
+  color: #d4d4dc;
+  font-size: 11px;
+  cursor: pointer;
+}
+.platform-reset-button:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, .23);
+  background: rgba(255, 255, 255, .08);
+  color: var(--text);
+}
+.platform-reset-button--default {
+  border-color: rgba(250, 59, 85, .3);
+  background: rgba(250, 59, 85, .11);
+  color: #ffc3cb;
+}
+.platform-reset-button--default:hover:not(:disabled) {
+  border-color: rgba(250, 59, 85, .48);
+  background: rgba(250, 59, 85, .17);
+}
+.platform-reset-button:disabled { cursor: not-allowed; opacity: .5; }
+.platform-name-list {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.platform-name-row {
+  display: grid;
+  min-height: 68px;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+  align-items: center;
+  gap: 16px;
+  padding: 13px 0;
+}
+.platform-name-row + .platform-name-row {
+  border-top: 1px solid var(--line);
+}
+.platform-name-row--error {
+  background: rgba(250, 59, 85, .035);
+}
+.platform-name-copy {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+.platform-name-copy > div { min-width: 0; }
+.platform-name-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .035);
+  color: #a3a3ae;
+}
+.platform-name-mark .desktop-icon { width: 16px; height: 16px; }
+.platform-name-copy strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 590;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.platform-name-copy p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+.platform-name-editor {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+}
+.platform-name-editor > span {
+  color: #7f7f8a;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.platform-name-editor input {
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 7px;
+  outline: 0;
+  background: rgba(255, 255, 255, .055);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.platform-name-editor input::placeholder { color: #686874; }
+.platform-name-editor input:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, .2);
+  background: rgba(255, 255, 255, .075);
+}
+.platform-name-editor input:focus-visible {
+  border-color: rgba(250, 59, 85, .65);
+  box-shadow: 0 0 0 2px rgba(250, 59, 85, .12);
+}
+.platform-name-editor input:disabled { cursor: not-allowed; opacity: .55; }
+.platform-name-error {
+  grid-column: 1 / -1;
+  margin: -5px 0 0;
+  color: #ff9caa;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.platform-settings-footnote {
+  margin: 12px 0 0;
+  color: #777783;
+  font-size: 10px;
+  line-height: 1.55;
 }
 .settings-placeholder {
   display: flex;
@@ -320,9 +659,17 @@ const language = computed({
   .settings-tab--active:hover { box-shadow: inset 0 -2px var(--red); }
   .settings-panel { overflow: visible; padding: 0; }
   .settings-panel-body { padding: 0 0 18px; }
+  .platform-settings-heading { flex-direction: column; gap: 13px; }
+  .platform-settings-actions { width: 100%; }
+  .platform-reset-button { flex: 1; }
 }
 @media (max-width: 540px) {
   .settings-row { align-items: flex-start; flex-direction: column; gap: 13px; }
   .settings-select { width: 100%; }
+  .platform-name-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .platform-name-error { grid-column: 1; margin-top: -2px; }
 }
 </style>

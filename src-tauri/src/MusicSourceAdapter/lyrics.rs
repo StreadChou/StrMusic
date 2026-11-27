@@ -110,7 +110,7 @@ fn validate_request(request: LyricsRequest) -> Result<ValidatedLyricsRequest, St
             .and_then(|playback| playback.hash.as_ref())
             .is_none()
     {
-        return Err("酷狗曲目缺少歌词 hash，请刷新曲目后重试".to_owned());
+        return Err("当前曲目缺少歌词 hash，请刷新曲目后重试".to_owned());
     }
     Ok(ValidatedLyricsRequest { source, track })
 }
@@ -146,13 +146,7 @@ fn validate_text(
 }
 
 fn source_name(source: SourceId) -> &'static str {
-    match source {
-        SourceId::Kuwo => "酷我音乐",
-        SourceId::Kugou => "酷狗音乐",
-        SourceId::Qq => "QQ 音乐",
-        SourceId::Netease => "网易云音乐",
-        SourceId::Migu => "咪咕音乐",
-    }
+    crate::platform_names::default_display_name(source.as_id()).unwrap_or("音乐平台")
 }
 
 async fn load_kuwo(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
@@ -165,7 +159,7 @@ async fn load_kuwo(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
     .await?;
     let rows = body["data"]["lrclist"]
         .as_array()
-        .ok_or_else(|| "酷我音乐没有返回歌词".to_owned())?;
+        .ok_or_else(|| "当前平台没有返回歌词".to_owned())?;
     let mut lines = rows
         .iter()
         .filter_map(|row| {
@@ -189,7 +183,7 @@ async fn load_kugou(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
         .playback
         .as_ref()
         .and_then(|playback| playback.hash.as_deref())
-        .ok_or_else(|| "酷狗曲目缺少歌词 hash，请刷新曲目后重试".to_owned())?;
+        .ok_or_else(|| "当前曲目缺少歌词 hash，请刷新曲目后重试".to_owned())?;
     let duration = track.duration_seconds.to_string();
     let body = get_json(
         "https://krcs.kugou.com/search",
@@ -209,11 +203,11 @@ async fn load_kugou(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
     let candidate = body["candidates"]
         .as_array()
         .and_then(|candidates| candidates.first())
-        .ok_or_else(|| "酷狗音乐没有找到匹配歌词".to_owned())?;
+        .ok_or_else(|| "当前平台没有找到匹配歌词".to_owned())?;
     let id = value_string(candidate, &["id"]);
     let access_key = value_string(candidate, &["accesskey"]);
     if id.is_empty() || access_key.is_empty() {
-        return Err("酷狗音乐没有找到匹配歌词".to_owned());
+        return Err("当前平台没有找到匹配歌词".to_owned());
     }
     let download = get_json(
         "https://lyrics.kugou.com/download",
@@ -230,14 +224,13 @@ async fn load_kugou(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
     )
     .await?;
     if value_string(&download, &["fmt"]) != "lrc" {
-        return Err("酷狗音乐返回了暂不支持的歌词格式".to_owned());
+        return Err("当前平台返回了暂不支持的歌词格式".to_owned());
     }
     let content = value_string(&download, &["content"]);
     let bytes = STANDARD
         .decode(content)
-        .map_err(|_| "酷狗音乐歌词内容无法解码".to_owned())?;
-    let lyric =
-        String::from_utf8(bytes).map_err(|_| "酷狗音乐歌词不是有效的 UTF-8 文本".to_owned())?;
+        .map_err(|_| "歌词内容无法解码".to_owned())?;
+    let lyric = String::from_utf8(bytes).map_err(|_| "歌词不是有效的 UTF-8 文本".to_owned())?;
     Ok(parse_lrc(&lyric))
 }
 
@@ -254,7 +247,7 @@ async fn load_qq(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
     )
     .await?;
     if value_u32(&body["code"]) != 0 {
-        return Err("QQ 音乐没有返回这首歌的歌词".to_owned());
+        return Err("当前平台没有返回这首歌的歌词".to_owned());
     }
     Ok(parse_lrc(&value_string(&body, &["lyric"])))
 }
@@ -273,7 +266,7 @@ async fn load_netease(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
     )
     .await?;
     if value_u32(&body["code"]) != 200 {
-        return Err("网易云音乐没有返回这首歌的歌词".to_owned());
+        return Err("当前平台没有返回这首歌的歌词".to_owned());
     }
     Ok(parse_lrc(&value_string(&body["lrc"], &["lyric"])))
 }
@@ -295,23 +288,23 @@ async fn load_migu(track: &LyricsTrack) -> Result<Vec<LyricLine>, String> {
         .await
         .map_err(network_error)?;
     let body: Value = serde_json::from_slice(&read_limited(response).await?)
-        .map_err(|_| "咪咕音乐返回的歌词信息无法解析".to_owned())?;
+        .map_err(|_| "歌词信息无法解析".to_owned())?;
     let resource = body["resource"]
         .as_array()
         .and_then(|resources| resources.first())
-        .ok_or_else(|| "咪咕音乐没有返回这首歌的歌词".to_owned())?;
+        .ok_or_else(|| "当前平台没有返回这首歌的歌词".to_owned())?;
     let lyric_url = value_string(resource, &["lrcUrl"]);
     let lyric_url =
-        reqwest::Url::parse(&lyric_url).map_err(|_| "咪咕音乐返回了无效的歌词地址".to_owned())?;
+        reqwest::Url::parse(&lyric_url).map_err(|_| "平台返回了无效的歌词地址".to_owned())?;
     if lyric_url.scheme() != "https"
         || lyric_url.host_str() != Some("d.musicapp.migu.cn")
         || !lyric_url.username().is_empty()
         || lyric_url.password().is_some()
     {
-        return Err("咪咕音乐返回了不受信任的歌词地址".to_owned());
+        return Err("平台返回了不受信任的歌词地址".to_owned());
     }
     if lyric_url.as_str().is_empty() {
-        return Err("咪咕音乐没有可用的 LRC 歌词".to_owned());
+        return Err("当前平台没有可用的 LRC 歌词".to_owned());
     }
     let lyric = get_text(
         lyric_url.as_str(),
