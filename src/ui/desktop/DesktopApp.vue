@@ -250,7 +250,11 @@ onBeforeUnmount(() => window.removeEventListener("popstate", syncRoute));
             @forward="goForward"
             @search="openSearch"
           />
-          <HomePage v-if="activeNav === 'home'" />
+          <HomePage
+            v-if="activeNav === 'home'"
+            @open-playlist="openPlaylist"
+            @open-nav="selectNavigation"
+          />
           <UserLibraryPage
             v-if="activeNav === 'library' && !libraryDetail"
             @open-liked="openLikedPlaylist"
