@@ -1,6 +1,7 @@
 use super::{
     catalog,
     error::SearchError,
+    lyrics::{self, LyricsRequest, TrackLyrics},
     models::{
         DEFAULT_PAGE_SIZE, DEFAULT_SEARCH_TYPE, DEFAULT_SOURCE, MAX_PAGE_SIZE, PlaylistCatalog,
         PlaylistCatalogRequest, RankingBoardsRequest, RankingCatalog, RankingTrackList,
@@ -82,6 +83,14 @@ impl MusicSourceGateway {
 
     pub async fn load_search_cover(cover: super::models::CoverRef) -> Option<String> {
         super::cover::load_search_cover(cover).await
+    }
+
+    pub async fn load_track_cover(request: super::cover::TrackCoverRequest) -> Option<String> {
+        super::cover::load_track_cover(request).await
+    }
+
+    pub async fn load_track_lyrics(request: LyricsRequest) -> Result<TrackLyrics, String> {
+        lyrics::load(request).await
     }
 
     pub async fn list_ranking_boards(

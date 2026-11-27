@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import DesktopIcon from "./DesktopIcon.vue";
 import SearchCover from "./SearchCover.vue";
 const props = defineProps({ player: { type: Object, required: true } });
+const emit = defineEmits(["open-details"]);
 const track = computed(() => props.player.currentTrack ?? {});
 const queue = computed(() => props.player.queue);
 const queueOpen = ref(false);
@@ -80,10 +81,16 @@ function togglePlay() { props.player.togglePlay(); }
 function toggleQueue() { queueOpen.value = !queueOpen.value; }
 function removeTrack(index) { props.player.removeFromQueue(index); }
 function moveTrack(index, direction) { props.player.moveInQueue(index, index + direction); }
+function handleFooterClick(event) {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest("button, input, select, textarea, a, [role='slider'], .player-queue-panel, .player-error")) return;
+  emit("open-details");
+}
 </script>
 
 <template>
-  <footer class="desktop-player-bar">
+  <footer class="desktop-player-bar" @click="handleFooterClick">
     <div
       class="player-progress"
       :class="{ 'is-active': progressActive, 'is-disabled': !durationSeconds }"

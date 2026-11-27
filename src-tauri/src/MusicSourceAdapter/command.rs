@@ -1,5 +1,6 @@
 use super::{
     gateway::MusicSourceGateway,
+    lyrics::{LyricsRequest, TrackLyrics},
     models::{
         PlaylistCatalog, PlaylistCatalogRequest, RankingBoardsRequest, RankingCatalog,
         RankingTrackList, RankingTrackListRequest, RankingTrackPage, RankingTracksRequest,
@@ -44,6 +45,16 @@ pub async fn load_all_playlist_tracks(
 #[tauri::command]
 pub async fn load_search_cover(cover: super::models::CoverRef) -> Option<String> {
     MusicSourceGateway::load_search_cover(cover).await
+}
+
+#[tauri::command]
+pub async fn load_track_cover(request: super::cover::TrackCoverRequest) -> Option<String> {
+    MusicSourceGateway::load_track_cover(request).await
+}
+
+#[tauri::command]
+pub async fn load_track_lyrics(request: LyricsRequest) -> Result<TrackLyrics, String> {
+    MusicSourceGateway::load_track_lyrics(request).await
 }
 
 #[tauri::command]
