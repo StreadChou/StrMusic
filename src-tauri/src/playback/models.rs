@@ -1,10 +1,10 @@
 use crate::MusicSourceAdapter::models::{PlaybackMeta, SourceId};
+use crate::playback_quality::{
+    ALLOWED_QUALITIES, DEFAULT_PLAYBACK_QUALITY, normalize_quality_priority,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-
-pub const DEFAULT_PLAYBACK_QUALITY: &str = "320k";
-pub const ALLOWED_QUALITIES: [&str; 4] = ["128k", "320k", "flac", "flac24bit"];
 
 const MAX_IDENTIFIER_CHARS: usize = 200;
 const MAX_TITLE_CHARS: usize = 500;
@@ -19,6 +19,8 @@ pub struct ResolveMusicUrlRequest {
     pub source: String,
     #[serde(default)]
     pub quality: Option<String>,
+    #[serde(default)]
+    pub qualities: Option<Vec<String>>,
     pub track: PlaybackTrack,
 }
 
@@ -40,7 +42,7 @@ pub struct PlaybackTrack {
 #[derive(Debug, Clone)]
 pub struct ValidatedPlaybackRequest {
     pub source: SourceId,
-    pub quality: String,
+    pub qualities: Vec<String>,
     pub track: PlaybackTrack,
 }
 
@@ -113,21 +115,17 @@ pub fn validate_request(
 ) -> Result<ValidatedPlaybackRequest, String> {
     let source = SourceId::parse(request.source.as_str())
         .ok_or_else(|| format!("不支持的音乐平台：{}", request.source))?;
-    let quality = request
-        .quality
-        .as_deref()
-        .unwrap_or(DEFAULT_PLAYBACK_QUALITY)
-        .trim()
-        .to_ascii_lowercase();
-    if quality.is_empty()
-        || quality.chars().count() > MAX_QUALITY_CHARS
-        || !ALLOWED_QUALITIES.contains(&quality.as_str())
-    {
-        return Err(format!(
-            "不支持的播放音质：{}",
-            request.quality.unwrap_or_default()
-        ));
-    }
+    let qualities = match request.qualities {
+        Some(qualities) if !qualities.is_empty() => {
+            normalize_quality_priority(qualities).map_err(|error| error.to_string())?
+        }
+        _ => vec![validate_quality(
+            request
+                .quality
+                .as_deref()
+                .unwrap_or(DEFAULT_PLAYBACK_QUALITY),
+        )?],
+    };
     let mut track = request.track;
     track.id = validate_identifier(&track.id, "歌曲编号")?;
     track.title = validate_text(&track.title, "歌曲标题", MAX_TITLE_CHARS, false)?;
@@ -159,27 +157,20 @@ pub fn validate_request(
     }
     Ok(ValidatedPlaybackRequest {
         source,
-        quality,
+        qualities,
         track,
     })
 }
 
-pub fn quality_candidates(requested: &str, supported: &[String]) -> Vec<String> {
-    let supported = supported
+pub fn quality_candidates(priorities: &[String], supported: &[String]) -> Vec<String> {
+    priorities
         .iter()
-        .filter(|quality| ALLOWED_QUALITIES.contains(&quality.as_str()))
-        .collect::<Vec<_>>();
-    let mut order = vec![requested, "320k", "128k", "flac", "flac24bit"];
-    order.dedup();
-    let mut candidates = Vec::new();
-    for quality in order {
-        if supported.iter().any(|item| item.as_str() == quality)
-            && !candidates.iter().any(|item| item == quality)
-        {
-            candidates.push(quality.to_owned());
-        }
-    }
-    candidates
+        .filter(|quality| {
+            ALLOWED_QUALITIES.contains(&quality.as_str())
+                && supported.iter().any(|item| item == *quality)
+        })
+        .cloned()
+        .collect()
 }
 
 pub fn lx_music_info(source: SourceId, track: &PlaybackTrack) -> Value {
@@ -264,6 +255,17 @@ fn validate_text(
     Ok(value.to_owned())
 }
 
+fn validate_quality(value: &str) -> Result<String, String> {
+    let quality = value.trim().to_ascii_lowercase();
+    if quality.is_empty()
+        || quality.chars().count() > MAX_QUALITY_CHARS
+        || !ALLOWED_QUALITIES.contains(&quality.as_str())
+    {
+        return Err(format!("不支持的播放音质：{}", value.trim()));
+    }
+    Ok(quality)
+}
+
 fn validate_identifier(value: &str, field: &str) -> Result<String, String> {
     let value = validate_text(value, field, MAX_IDENTIFIER_CHARS, false)?;
     if value.chars().any(char::is_whitespace) {
@@ -297,6 +299,7 @@ mod tests {
         ResolveMusicUrlRequest {
             source: source.to_owned(),
             quality: None,
+            qualities: None,
             track: PlaybackTrack {
                 id: "123".to_owned(),
                 title: "Test".to_owned(),
@@ -336,11 +339,17 @@ mod tests {
     #[test]
     fn orders_supported_quality_candidates() {
         assert_eq!(
-            quality_candidates("320k", &["128k".to_owned(), "320k".to_owned()]),
+            quality_candidates(
+                &["flac24bit".to_owned(), "320k".to_owned(), "128k".to_owned()],
+                &["128k".to_owned(), "320k".to_owned()]
+            ),
             vec!["320k".to_owned(), "128k".to_owned()]
         );
         assert_eq!(
-            quality_candidates("flac", &["128k".to_owned(), "flac".to_owned()]),
+            quality_candidates(
+                &["flac".to_owned(), "flac24bit".to_owned(), "128k".to_owned()],
+                &["128k".to_owned(), "flac".to_owned()]
+            ),
             vec!["flac".to_owned(), "128k".to_owned()]
         );
     }

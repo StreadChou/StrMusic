@@ -3,6 +3,7 @@ mod media;
 mod models;
 mod network;
 mod runtime;
+pub(crate) mod sleep;
 
 pub use media::MEDIA_PROTOCOL as MEDIA_PROTOCOL_NAME;
 pub use media::handle_protocol as media_protocol_handler;
@@ -11,6 +12,7 @@ use tauri::{AppHandle, Manager};
 
 pub fn initialize(app: &AppHandle) {
     app.manage(PlaybackRuntime::default());
+    sleep::initialize(app);
 }
 
 pub fn media_protocol_name() -> &'static str {

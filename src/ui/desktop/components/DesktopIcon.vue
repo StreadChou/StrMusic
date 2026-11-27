@@ -27,6 +27,7 @@ const paths = {
   repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3",
   shuffle: "m3 5 4 0 10 14h4m0 0-4-4m4 4-4 4M3 19h4L17 5h4",
   queue: "M4 5h11M4 9h11M4 13h7M17 13v6m-3-3h6",
+  grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
   close: "m6 6 12 12M18 6 6 18",
   play: "m8 5 11 7-11 7V5Z",
   pause: "M8 5v14m8-14v14",

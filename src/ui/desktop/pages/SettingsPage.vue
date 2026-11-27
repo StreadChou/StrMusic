@@ -1,17 +1,37 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import {
+  audioOutputSelectionSupported,
+  listAudioOutputDevices,
+} from "../../../logic/audioOutput";
 import {
   MAX_PLATFORM_NAME_LENGTH,
   normalizePlatformName,
   platformDefinitions,
 } from "../../../logic/platformRegistry";
+import { usePlayerStore } from "../../../logic/playerStore";
+import { DEFAULT_MEDIA_DEVICE_ID } from "../../../logic/settingsService";
 import { useSettingsStore } from "../../../logic/settingsStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
 
 const activeTab = ref("basic");
 const settings = useSettingsStore();
+const player = usePlayerStore();
 const platformDrafts = reactive({});
 const platformErrors = reactive({});
+const audioOutputs = ref([]);
+const audioOutputsLoading = ref(false);
+const audioOutputsError = ref("");
+const audioOutputSupported = audioOutputSelectionSupported();
+const qualityOrder = ref([...settings.playback.qualityPriority]);
+const qualityRow = ref(null);
+const draggingQuality = ref(-1);
+const dragOverQuality = ref(-1);
+let qualityPointerId = null;
+let qualityDragSourceIndex = -1;
+let qualityDragStartX = 0;
+let qualityDragStartY = 0;
+let qualityDragMoved = false;
 
 const tabs = [
   {
@@ -47,6 +67,48 @@ const languageOptions = [
 const windowControlStyleOptions = [
   { value: "windows", label: "Windows 样式" },
   { value: "macos", label: "macOS 样式" },
+];
+const qualityOptions = [
+  {
+    value: "320k",
+    label: "高品质",
+    description: "320 kbps 有损音频",
+  },
+  {
+    value: "128k",
+    label: "标准",
+    description: "128 kbps 有损音频",
+  },
+  {
+    value: "flac",
+    label: "无损",
+    description: "FLAC 等无损音频",
+  },
+  {
+    value: "flac24bit",
+    label: "24-bit",
+    description: "24-bit 高解析无损音频",
+  },
+];
+const qualityOptionById = Object.fromEntries(
+  qualityOptions.map((option) => [option.value, option]),
+);
+const playbackToggleOptions = [
+  {
+    key: "powerSaveBlocker",
+    label: "播放音乐时阻止电脑睡眠",
+    description: "只在歌曲实际播放时阻止系统因空闲进入睡眠，暂停或停止播放后立即恢复。",
+  },
+  {
+    key: "maxOutputChannelCount",
+    label: "使用设备能处理的最大声道数输出音频",
+    description: "通过 Web Audio 按输出设备支持的最大声道数渲染。开启后会先切回系统默认音频输出。",
+  },
+  {
+    key: "pauseOnDeviceChange",
+    label: "当前的声音输出设备被改变时暂停播放歌曲",
+    description: "耳机拔出、蓝牙断开或系统默认输出切换时暂停播放，避免声音意外从其他设备播放。",
+  },
 ];
 const lyricOptions = [
   {
@@ -98,6 +160,58 @@ const standaloneLyricOptions = lyricOptions.filter(
 const currentTab = computed(() => tabs.find((tab) => tab.id === activeTab.value) || tabs[0]);
 const platformBusy = computed(() => !settings.desktopAvailable || settings.saving);
 const lyricBusy = computed(() => !settings.desktopAvailable || settings.saving);
+const playbackBusy = computed(() => !settings.desktopAvailable || settings.saving);
+const orderedQualityOptions = computed(() => qualityOrder.value.map(
+  (quality) => qualityOptionById[quality],
+));
+const audioOutputOptions = computed(() => {
+  const defaultDevice = audioOutputs.value.find(
+    (device) => device.deviceId === DEFAULT_MEDIA_DEVICE_ID,
+  );
+  const options = [{
+    deviceId: DEFAULT_MEDIA_DEVICE_ID,
+    label: defaultDevice?.label || "系统默认音频输出",
+  }];
+  for (const device of audioOutputs.value) {
+    if (device.deviceId !== DEFAULT_MEDIA_DEVICE_ID) {
+      options.push({ deviceId: device.deviceId, label: device.label });
+    }
+  }
+  const currentDeviceId = settings.playback.mediaDeviceId;
+  if (
+    currentDeviceId !== DEFAULT_MEDIA_DEVICE_ID
+    && !options.some((option) => option.deviceId === currentDeviceId)
+  ) {
+    options.push({ deviceId: currentDeviceId, label: "当前设备（暂不可用）" });
+  }
+  return options;
+});
+const audioDeviceSelectionDisabled = computed(
+  () => playbackBusy.value
+    || !audioOutputSupported
+    || settings.playback.maxOutputChannelCount,
+);
+const audioOutputStatus = computed(() => {
+  if (!audioOutputSupported) {
+    return "当前系统 WebView 不支持切换音频输出，将继续使用系统默认设备。";
+  }
+  if (player.audioOutputError) return player.audioOutputError;
+  if (settings.playback.maxOutputChannelCount) {
+    return "最大声道数模式固定使用系统默认输出；关闭该选项后可重新选择设备。";
+  }
+  if (audioOutputsError.value) return audioOutputsError.value;
+  if (audioOutputsLoading.value) return "正在读取音频输出设备…";
+  if (audioOutputs.value.length <= 1) {
+    return "未检测到其他输出设备，将继续使用系统默认音频输出。";
+  }
+  return "切换设备后立即生效；系统不支持热切换时，从下一首歌曲开始生效。";
+});
+const audioDevice = computed({
+  get: () => settings.playback.mediaDeviceId,
+  set: (deviceId) => {
+    void changeAudioOutputDevice(deviceId);
+  },
+});
 const lyricSettingCards = computed(() => {
   const translationOptions = [
     lyricOptionByKey.showTranslation,
@@ -207,7 +321,211 @@ async function toggleLyricSetting(option) {
   }
 }
 
+async function togglePlaybackSetting(option) {
+  if (playbackBusy.value) return;
+  const enabled = !settings.playback[option.key];
+  const previousDeviceId = settings.playback.mediaDeviceId;
+  try {
+    if (option.key === "maxOutputChannelCount") {
+      await settings.setMaxOutputChannelCount(enabled);
+      if (enabled && previousDeviceId !== DEFAULT_MEDIA_DEVICE_ID) {
+        notify("已为最大声道数输出切回系统默认设备");
+      }
+    } else {
+      await settings.setPlaybackToggle(option.key, enabled);
+    }
+  } catch (cause) {
+    notify(String(cause?.message || cause || "播放设置保存失败"), "negative");
+  }
+}
+
+async function refreshAudioOutputs() {
+  if (!audioOutputSupported) return;
+  audioOutputsLoading.value = true;
+  try {
+    audioOutputs.value = await listAudioOutputDevices();
+    audioOutputsError.value = "";
+  } catch (cause) {
+    audioOutputsError.value = String(cause?.message || cause || "读取音频输出设备失败");
+  } finally {
+    audioOutputsLoading.value = false;
+  }
+}
+
+async function changeAudioOutputDevice(deviceId) {
+  if (
+    playbackBusy.value
+    || !audioOutputSupported
+    || settings.playback.maxOutputChannelCount
+    || deviceId === settings.playback.mediaDeviceId
+  ) {
+    return;
+  }
+  try {
+    await settings.setMediaDeviceId(deviceId);
+    const selected = audioOutputOptions.value.find((option) => option.deviceId === deviceId);
+    notify(`音频输出已切换为「${selected?.label || "系统默认音频输出"}」`);
+  } catch (cause) {
+    notify(String(cause?.message || cause || "音频输出设备保存失败"), "negative");
+  }
+}
+
+async function persistQualityOrder(nextOrder) {
+  if (playbackBusy.value) return;
+  const previousOrder = [...qualityOrder.value];
+  qualityOrder.value = nextOrder;
+  try {
+    await settings.setQualityPriority(nextOrder);
+  } catch (cause) {
+    qualityOrder.value = previousOrder;
+    notify(String(cause?.message || cause || "播放音质优先级保存失败"), "negative");
+  }
+}
+
+function moveQuality(index, offset) {
+  if (playbackBusy.value) return;
+  const target = index + offset;
+  if (target < 0 || target >= qualityOrder.value.length) return;
+  reorderQuality(index, target);
+}
+
+function reorderQuality(from, to) {
+  const next = [...qualityOrder.value];
+  const [quality] = next.splice(from, 1);
+  next.splice(to, 0, quality);
+  void persistQualityOrder(next);
+}
+
+function qualityTargetIndex(clientX, clientY) {
+  const row = qualityRow.value;
+  if (!row) return -1;
+  const rowRect = row.getBoundingClientRect();
+  if (
+    clientY < rowRect.top - 16
+    || clientY > rowRect.bottom + 16
+    || clientX < rowRect.left - 28
+    || clientX > rowRect.right + 28
+  ) {
+    return -1;
+  }
+
+  const chips = [...row.querySelectorAll(".playback-quality-chip")];
+  let nearest = -1;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (const [index, chip] of chips.entries()) {
+    const rect = chip.getBoundingClientRect();
+    if (clientX >= rect.left && clientX <= rect.right) return index;
+    const distance = Math.abs(clientX - (rect.left + rect.width / 2));
+    if (distance < nearestDistance) {
+      nearest = index;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
+function scrollQualityRow(clientX) {
+  const row = qualityRow.value;
+  if (!row || row.scrollWidth <= row.clientWidth) return;
+  const rect = row.getBoundingClientRect();
+  if (clientX < rect.left + 28) {
+    row.scrollLeft = Math.max(0, row.scrollLeft - 16);
+  } else if (clientX > rect.right - 28) {
+    row.scrollLeft = Math.min(row.scrollWidth - row.clientWidth, row.scrollLeft + 16);
+  }
+}
+
+function startQualityDrag(event, index) {
+  if (playbackBusy.value || event.button !== 0 || !event.isPrimary) return;
+  event.preventDefault();
+  event.currentTarget.focus({ preventScroll: true });
+  qualityPointerId = event.pointerId;
+  qualityDragSourceIndex = index;
+  qualityDragStartX = event.clientX;
+  qualityDragStartY = event.clientY;
+  qualityDragMoved = false;
+  dragOverQuality.value = index;
+  try {
+    event.currentTarget.setPointerCapture(event.pointerId);
+  } catch {
+    // Pointer capture is an enhancement; dragging still works while inside the row.
+  }
+}
+
+function moveQualityDrag(event) {
+  if (qualityPointerId !== event.pointerId) return;
+  if (
+    !qualityDragMoved
+    && Math.hypot(
+      event.clientX - qualityDragStartX,
+      event.clientY - qualityDragStartY,
+    ) < 5
+  ) {
+    return;
+  }
+  event.preventDefault();
+  qualityDragMoved = true;
+  draggingQuality.value = qualityDragSourceIndex;
+  scrollQualityRow(event.clientX);
+  dragOverQuality.value = qualityTargetIndex(event.clientX, event.clientY);
+}
+
+function endQualityDrag(event) {
+  if (qualityPointerId !== event.pointerId) return;
+  const from = draggingQuality.value;
+  const to = dragOverQuality.value;
+  const moved = qualityDragMoved;
+  resetQualityDrag();
+  try {
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  } catch {
+    // The pointer can already be released when the window loses focus.
+  }
+  if (!moved || from < 0 || to < 0 || from === to) return;
+  reorderQuality(from, to);
+}
+
+function cancelQualityDrag(event) {
+  if (qualityPointerId !== event.pointerId) return;
+  try {
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  } catch {
+    // Nothing to release if capture was already lost.
+  }
+  resetQualityDrag();
+}
+
+function resetQualityDrag() {
+  qualityPointerId = null;
+  qualityDragSourceIndex = -1;
+  qualityDragStartX = 0;
+  qualityDragStartY = 0;
+  qualityDragMoved = false;
+  draggingQuality.value = -1;
+  dragOverQuality.value = -1;
+}
+
 watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
+watch(
+  () => settings.playback.qualityPriority,
+  (priority) => {
+    if (draggingQuality.value >= 0) return;
+    qualityOrder.value = [...priority];
+  },
+  { deep: true },
+);
+
+onMounted(() => {
+  void refreshAudioOutputs();
+  navigator.mediaDevices?.addEventListener?.("devicechange", refreshAudioOutputs);
+});
+onBeforeUnmount(() => {
+  navigator.mediaDevices?.removeEventListener?.("devicechange", refreshAudioOutputs);
+});
 </script>
 
 <template>
@@ -449,6 +767,135 @@ watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
                     <span class="settings-switch-thumb" aria-hidden="true"></span>
                   </button>
                 </div>
+              </article>
+            </div>
+          </section>
+        </div>
+
+        <div v-else-if="activeTab === 'playback'" class="settings-panel-body">
+          <section class="playback-settings" aria-label="播放设置" :aria-busy="settings.saving">
+            <header class="playback-settings-heading">
+              <div class="settings-row-copy">
+                <strong>播放与音频输出</strong>
+                <p>控制播放期间的防休眠、音频输出方式和音质选择顺序，设置会立即应用。</p>
+                <p v-if="!settings.desktopAvailable" class="settings-row-status">
+                  浏览器调试模式不会保存设置。
+                </p>
+                <p v-else-if="settings.saving" class="settings-row-status" role="status">
+                  正在保存播放设置…
+                </p>
+                <p v-else-if="settings.error" class="settings-row-status settings-row-status--error" role="alert">
+                  {{ settings.error }}
+                </p>
+              </div>
+            </header>
+
+            <div class="playback-setting-list">
+              <article class="playback-setting-card">
+                <div
+                  v-for="option in playbackToggleOptions"
+                  :key="option.key"
+                  class="playback-setting-item"
+                >
+                  <div class="playback-setting-copy">
+                    <strong>{{ option.label }}</strong>
+                    <p>{{ option.description }}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="settings-switch"
+                    :class="{ 'settings-switch--active': settings.playback[option.key] }"
+                    :aria-checked="settings.playback[option.key]"
+                    :aria-label="option.label"
+                    :disabled="playbackBusy"
+                    @mousedown.prevent
+                    @click="togglePlaybackSetting(option)"
+                  >
+                    <span class="settings-switch-thumb" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </article>
+
+              <article class="playback-setting-card playback-priority-card">
+                <div class="playback-priority-layout">
+                  <div class="playback-setting-copy playback-priority-copy">
+                    <strong>优先播放的音频</strong>
+                    <p>按从左到右的顺序选择可用音质；当前项不可用时会自动降级到下一项。</p>
+                  </div>
+                  <div class="playback-quality-editor">
+                    <div
+                      ref="qualityRow"
+                      class="playback-quality-row"
+                      role="list"
+                      aria-label="播放音质优先级"
+                    >
+                      <div
+                        v-for="(option, index) in orderedQualityOptions"
+                        :key="option.value"
+                        role="listitem"
+                        class="playback-quality-chip"
+                        :title="option.description"
+                        :class="{
+                          'playback-quality-chip--dragging': draggingQuality === index,
+                          'playback-quality-chip--over': dragOverQuality === index && draggingQuality !== index,
+                        }"
+                        :tabindex="playbackBusy ? -1 : 0"
+                        :aria-label="`${option.label}，当前优先顺序第 ${index + 1} 位`"
+                        @pointerdown="startQualityDrag($event, index)"
+                        @pointermove="moveQualityDrag"
+                        @pointerup="endQualityDrag"
+                        @pointercancel="cancelQualityDrag"
+                        @keydown.left.prevent="moveQuality(index, -1)"
+                        @keydown.right.prevent="moveQuality(index, 1)"
+                      >
+                        <span class="playback-quality-grip" aria-hidden="true">
+                          <DesktopIcon name="grip" />
+                        </span>
+                        <span class="playback-quality-index">{{ index + 1 }}</span>
+                        <span class="playback-quality-copy">
+                          <span class="playback-quality-text">{{ option.label }}</span>
+                          <span class="playback-quality-code">{{ option.value }}</span>
+                        </span>
+                      </div>
+                    </div>
+                    <p class="playback-priority-help">
+                      拖动卡片左右排序；聚焦卡片后也可使用左右方向键调整。
+                    </p>
+                  </div>
+                </div>
+              </article>
+
+              <article class="playback-setting-card">
+                <div class="playback-setting-item playback-output-item">
+                  <div class="playback-setting-copy">
+                    <strong>音频输出</strong>
+                    <p>选择声音输出的媒体设备。默认跟随系统当前输出。</p>
+                  </div>
+                  <label class="settings-select playback-output-select">
+                    <select
+                      v-model="audioDevice"
+                      aria-label="音频输出设备"
+                      :disabled="audioDeviceSelectionDisabled"
+                      :aria-busy="audioOutputsLoading"
+                    >
+                      <option
+                        v-for="option in audioOutputOptions"
+                        :key="option.deviceId"
+                        :value="option.deviceId"
+                      >
+                        {{ option.label }}
+                      </option>
+                    </select>
+                    <DesktopIcon name="down" />
+                  </label>
+                </div>
+                <p
+                  class="playback-output-status"
+                  :class="{ 'playback-output-status--error': player.audioOutputError || audioOutputsError }"
+                >
+                  {{ audioOutputStatus }}
+                </p>
               </article>
             </div>
           </section>
@@ -900,6 +1347,172 @@ watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
 .settings-switch--active .settings-switch-thumb {
   transform: translateX(17px);
 }
+.playback-settings {
+  max-width: 780px;
+}
+.playback-settings-heading {
+  padding: 0 2px 13px;
+}
+.playback-settings-heading strong { font-size: 14px; }
+.playback-setting-list {
+  display: grid;
+  gap: 10px;
+}
+.playback-setting-card {
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .025);
+}
+.playback-setting-item {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+}
+.playback-setting-item + .playback-setting-item {
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.playback-setting-copy {
+  min-width: 0;
+}
+.playback-setting-copy strong {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 580;
+}
+.playback-setting-copy p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.playback-priority-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.playback-priority-copy {
+  padding-right: 0;
+}
+.playback-quality-editor {
+  min-width: 0;
+}
+.playback-quality-row {
+  display: flex;
+  min-width: 0;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 1px 4px;
+  scrollbar-width: thin;
+}
+.playback-quality-chip {
+  display: flex;
+  min-width: 100px;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 8px;
+  outline: 0;
+  background: rgba(255, 255, 255, .045);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+.playback-quality-chip:hover {
+  border-color: rgba(255, 255, 255, .22);
+  background: rgba(255, 255, 255, .075);
+}
+.playback-quality-chip:focus-visible {
+  border-color: rgba(250, 59, 85, .7);
+  box-shadow: 0 0 0 2px rgba(250, 59, 85, .14);
+}
+.playback-quality-chip:active { cursor: grabbing; }
+.playback-quality-chip--dragging {
+  cursor: grabbing;
+  opacity: .45;
+}
+.playback-quality-chip--over {
+  border-color: rgba(250, 59, 85, .72);
+  background: rgba(250, 59, 85, .12);
+}
+.playback-quality-grip {
+  display: grid;
+  width: 10px;
+  flex: 0 0 10px;
+  place-items: center;
+  color: #686874;
+}
+.playback-quality-grip .desktop-icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.playback-quality-index {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .07);
+  color: #aaaab5;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.playback-quality-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+.playback-quality-text {
+  min-width: 0;
+  overflow: hidden;
+  color: #e7e7ec;
+  font-size: 11px;
+  font-weight: 590;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playback-quality-code {
+  overflow: hidden;
+  color: #858590;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playback-priority-help {
+  margin: 7px 0 0;
+  color: #777783;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.playback-output-item {
+  min-height: 58px;
+}
+.playback-output-select {
+  width: 220px;
+  min-width: 190px;
+}
+.playback-output-status {
+  margin: 9px 0 0;
+  color: #8eb7f0;
+  font-size: 10px;
+  line-height: 1.55;
+}
+.playback-output-status--error {
+  color: #ff9caa;
+}
 .settings-placeholder {
   display: flex;
   min-height: 280px;
@@ -962,6 +1575,10 @@ watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
   .platform-settings-actions { width: 100%; }
   .platform-reset-button { flex: 1; }
   .lyrics-setting-card { padding: 14px 15px; }
+  .playback-setting-card { padding: 14px 15px; }
+  .playback-priority-layout {
+    gap: 13px;
+  }
 }
 @media (max-width: 540px) {
   .settings-row { align-items: flex-start; flex-direction: column; gap: 13px; }
@@ -972,5 +1589,12 @@ watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
   }
   .platform-name-error { grid-column: 1; margin-top: -2px; }
   .lyrics-setting-item { align-items: flex-start; }
+  .playback-setting-item { align-items: flex-start; }
+  .playback-output-item { flex-direction: column; gap: 13px; }
+  .playback-output-select { width: 100%; }
+  .playback-quality-chip {
+    min-width: 112px;
+    flex: 0 0 112px;
+  }
 }
 </style>

@@ -77,13 +77,13 @@ async fn resolve_validated(
                 continue;
             }
         };
-        let candidates = quality_candidates(&request.quality, &supported);
+        let candidates = quality_candidates(&request.qualities, &supported);
         if candidates.is_empty() {
             errors.push(format!("{}：没有可用的常见音质", source.name));
             continue;
         }
         let music_info = lx_music_info(request.source, &request.track);
-        for quality in candidates.into_iter().take(2) {
+        for quality in candidates {
             match runtime
                 .resolve(
                     request.source,

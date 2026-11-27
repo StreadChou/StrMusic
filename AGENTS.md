@@ -85,7 +85,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 本地歌单与“我喜欢的音乐”共用 `user_playlists` / `user_playlist_tracks` 数据模型；“我喜欢的音乐”是 `kind=liked` 的唯一系统歌单，不能删除或改名。歌单封面支持自动使用最后加入歌曲的封面、固定选择歌单内歌曲封面，以及经前端裁剪后以 Base64 保存的自定义封面；后端必须校验图片类型、Base64 内容和大小。搜索、排行榜和公开歌单详情中的歌曲通过统一轨道表喜欢/取消喜欢，Fork 公开歌单时复制完整曲目和封面到用户歌单。
 - 自定义音乐源配置支持 URL 和本地 LX Music 脚本导入，由 Rust 侧完成协议、私网地址、大小和编码校验并存入 SQLite。启用后的音乐源按排序参与播放地址解析，脚本只能运行在隐藏的 `music-source-runtime` WebView 中，并通过受限的 `source_runtime_http` 代理访问网络；不得把脚本直接注入主窗口，也不得向 WebView 开放通用网络、文件或系统权限。解析失败要按音乐源顺序和音质候选降级，并向用户返回可恢复错误。
 - 在线播放命令 `resolve_music_url` 由 Rust 校验平台、音质、曲目 ID 和播放元数据；解析出的媒体地址必须登记为短期 token，通过 `strmusic-media` 协议只向桌面主窗口提供，不得让前端直接加载任意外部媒体地址。自定义音乐源播放目前仅支持桌面端。
-- 播放队列、当前曲目、播放/暂停、进度、循环、随机和音量由 `src/logic/playerStore.js` 统一维护；UI 只调用 store 方法，不直接维护第二份播放状态。音频加载与切歌使用 generation 标记避免快速操作产生竞态。
+- 播放队列、当前曲目、播放/暂停、进度、循环、随机和音量由 `src/logic/playerStore.js` 统一维护；UI 只调用 store 方法，不直接维护第二份播放状态。音频加载与切歌使用 generation 标记避免快速操作产生竞态。播放设置中的防休眠、音质优先级、最大声道数和音频输出设备同样由逻辑层应用；音质优先顺序默认 `320k → 128k → flac → flac24bit`，防休眠通过 Rust 命令和 `keepawake` 系统断言管理，音频输出设备能力依赖当前 WebView 的 `setSinkId` 支持。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；外部命令只能调用 `src-tauri/src/MusicSourceAdapter` 中的中转接口，由中转层归一化请求并选择 `platforms/<platform>/` 下的具体适配器。各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，前端只负责搜索输入、路由、结果展示和分页。
 - 排行榜目录与曲目同样由 Rust 主进程按平台动态获取，前端不得写死榜单 ID 或复用其他平台的榜单目录。榜单 ID、页码、页大小和曲目总量上限由中转层校验；曲目页使用固定行高虚拟滚动，并以平台总曲目数预先撑满滚动区域；用户首次滚动后通过 `load_all_ranking_tracks` 在后台一次性加载剩余曲目，不再使用「加载更多」。榜单选择和加载状态只保留在渲染进程内存中，不写入数据库。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。

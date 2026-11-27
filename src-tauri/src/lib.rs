@@ -6,6 +6,7 @@ mod desktop;
 mod locale;
 mod platform_names;
 mod playback;
+mod playback_quality;
 mod storage;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -53,7 +54,8 @@ pub fn run() {
             playback::commands::source_runtime_inited,
             playback::commands::source_runtime_failed,
             playback::commands::source_runtime_response,
-            playback::commands::source_runtime_http
+            playback::commands::source_runtime_http,
+            playback::sleep::set_playback_sleep_inhibitor
         ]);
     #[cfg(desktop)]
     let builder = builder.register_asynchronous_uri_scheme_protocol(
