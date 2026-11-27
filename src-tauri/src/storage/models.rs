@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::playback_quality::DEFAULT_QUALITY_PRIORITY;
+
+const DEFAULT_MEDIA_DEVICE_ID: &str = "default";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -9,6 +13,7 @@ pub struct AppSettings {
     pub platform_names: BTreeMap<String, String>,
     pub window_control_style: Option<WindowControlStyle>,
     pub lyrics: LyricSettings,
+    pub playback: PlaybackSettings,
 }
 
 impl Default for AppSettings {
@@ -18,6 +23,7 @@ impl Default for AppSettings {
             platform_names: crate::platform_names::default_display_names(),
             window_control_style: None,
             lyrics: LyricSettings::default(),
+            playback: PlaybackSettings::default(),
         }
     }
 }
@@ -29,6 +35,7 @@ pub struct UpdateAppSettingsRequest {
     pub platform_names: Option<BTreeMap<String, String>>,
     pub window_control_style: Option<WindowControlStyle>,
     pub lyrics: Option<LyricSettings>,
+    pub playback: Option<PlaybackSettings>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +67,31 @@ impl Default for LyricSettings {
             playback_traditional: false,
             download_traditional: false,
             status_bar: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaybackSettings {
+    pub power_save_blocker: bool,
+    pub max_output_channel_count: bool,
+    pub pause_on_device_change: bool,
+    pub quality_priority: Vec<String>,
+    pub media_device_id: String,
+}
+
+impl Default for PlaybackSettings {
+    fn default() -> Self {
+        Self {
+            power_save_blocker: true,
+            max_output_channel_count: false,
+            pause_on_device_change: false,
+            quality_priority: DEFAULT_QUALITY_PRIORITY
+                .iter()
+                .map(|quality| (*quality).to_owned())
+                .collect(),
+            media_device_id: DEFAULT_MEDIA_DEVICE_ID.to_owned(),
         }
     }
 }

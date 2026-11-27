@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-
-export const playbackQuality = "320k";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { DEFAULT_PLAYBACK_QUALITY_PRIORITY } from "./settingsService";
 
 function toPlaybackTrack(track) {
   return {
@@ -13,11 +12,11 @@ function toPlaybackTrack(track) {
   };
 }
 
-export async function resolveMusicUrl(track, quality = playbackQuality) {
+export async function resolveMusicUrl(track, qualities = DEFAULT_PLAYBACK_QUALITY_PRIORITY) {
   const resolved = await invoke("resolve_music_url", {
     request: {
       source: track.source,
-      quality,
+      qualities: [...qualities],
       track: toPlaybackTrack(track),
     },
   });
@@ -25,4 +24,9 @@ export async function resolveMusicUrl(track, quality = playbackQuality) {
     throw new Error("音乐源没有返回可播放的媒体地址");
   }
   return resolved;
+}
+
+export async function setPlaybackSleepInhibitor(enabled) {
+  if (!isTauri()) return;
+  await invoke("set_playback_sleep_inhibitor", { enabled: Boolean(enabled) });
 }

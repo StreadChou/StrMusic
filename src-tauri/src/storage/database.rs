@@ -993,6 +993,7 @@ mod tests {
         );
         assert_eq!(detected.window_control_style, None);
         assert_eq!(detected.lyrics, LyricSettings::default());
+        assert_eq!(detected.playback, PlaybackSettings::default());
         assert!(detected.lyrics.show_translation);
         let connection = database.connection().expect("settings persistence");
         let stored_count: i64 = connection
@@ -1007,6 +1008,7 @@ mod tests {
                 platform_names: None,
                 window_control_style: None,
                 lyrics: None,
+                playback: None,
             })
             .expect("update settings");
         assert_eq!(updated.locale, "en-US");
@@ -1022,6 +1024,7 @@ mod tests {
                 platform_names: None,
                 window_control_style: Some(WindowControlStyle::Macos),
                 lyrics: None,
+                playback: None,
             })
             .expect("save window control style");
         assert_eq!(
@@ -1044,9 +1047,33 @@ mod tests {
                 platform_names: None,
                 window_control_style: None,
                 lyrics: Some(lyric_settings.clone()),
+                playback: None,
             })
             .expect("save lyric settings");
         assert_eq!(updated.lyrics, lyric_settings);
+
+        let playback_settings = PlaybackSettings {
+            power_save_blocker: false,
+            max_output_channel_count: true,
+            pause_on_device_change: true,
+            quality_priority: vec![
+                "320k".to_owned(),
+                "flac".to_owned(),
+                "128k".to_owned(),
+                "flac24bit".to_owned(),
+            ],
+            media_device_id: "default".to_owned(),
+        };
+        let updated = database
+            .update_app_settings(UpdateAppSettingsRequest {
+                locale: None,
+                platform_names: None,
+                window_control_style: None,
+                lyrics: None,
+                playback: Some(playback_settings.clone()),
+            })
+            .expect("save playback settings");
+        assert_eq!(updated.playback, playback_settings);
 
         assert!(
             database
@@ -1055,6 +1082,7 @@ mod tests {
                     platform_names: None,
                     window_control_style: None,
                     lyrics: None,
+                    playback: None,
                 })
                 .is_err()
         );
@@ -1075,6 +1103,7 @@ mod tests {
                 platform_names: Some(platform_names),
                 window_control_style: None,
                 lyrics: None,
+                playback: None,
             })
             .expect("save platform names");
         drop(database);
@@ -1083,6 +1112,7 @@ mod tests {
         let stored = database.get_app_settings().expect("reloaded settings");
         assert_eq!(stored.window_control_style, Some(WindowControlStyle::Macos));
         assert_eq!(stored.lyrics, lyric_settings);
+        assert_eq!(stored.playback, playback_settings);
         assert_eq!(
             stored.platform_names.get("kw").map(String::as_str),
             Some("我的音乐")
@@ -1101,6 +1131,7 @@ mod tests {
                     )])),
                     window_control_style: None,
                     lyrics: None,
+                    playback: None,
                 })
                 .is_err()
         );
@@ -1114,6 +1145,7 @@ mod tests {
                     )])),
                     window_control_style: None,
                     lyrics: None,
+                    playback: None,
                 })
                 .is_err()
         );
@@ -1125,6 +1157,27 @@ mod tests {
                 .get("kw")
                 .map(String::as_str),
             Some("我的音乐")
+        );
+        assert!(
+            database
+                .update_app_settings(UpdateAppSettingsRequest {
+                    locale: None,
+                    platform_names: None,
+                    window_control_style: None,
+                    lyrics: None,
+                    playback: Some(PlaybackSettings {
+                        quality_priority: vec!["320k".to_owned(), "320k".to_owned()],
+                        ..playback_settings.clone()
+                    }),
+                })
+                .is_err()
+        );
+        assert_eq!(
+            database
+                .get_app_settings()
+                .expect("unchanged playback settings")
+                .playback,
+            playback_settings
         );
         let connection = database.connection().expect("settings persistence");
         connection

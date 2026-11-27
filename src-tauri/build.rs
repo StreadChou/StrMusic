@@ -41,6 +41,7 @@ fn main() {
         "source_runtime_failed",
         "source_runtime_response",
         "source_runtime_http",
+        "set_playback_sleep_inhibitor",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(commands);
     if let Err(error) = tauri_build::try_build(attributes) {

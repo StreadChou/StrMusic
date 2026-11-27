@@ -42,6 +42,7 @@
     "allow-delete-music-source",
     "allow-reorder-music-sources",
     "allow-resolve-music-url",
+    "allow-set-playback-sleep-inhibitor",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

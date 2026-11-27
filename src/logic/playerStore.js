@@ -1,5 +1,12 @@
-import { reactive } from "vue";
-import { resolveMusicUrl } from "./playbackService";
+import { reactive, watch } from "vue";
+import {
+  activeAudioOutputSignature,
+  applyAudioOutputPreferences,
+  listAudioOutputDevices,
+  resumeAudioOutput,
+} from "./audioOutput";
+import { resolveMusicUrl, setPlaybackSleepInhibitor } from "./playbackService";
+import { useSettingsStore } from "./settingsStore";
 
 const navigationItems = [
   { id: "home", label: "主页", icon: "home" },
@@ -24,13 +31,22 @@ const state = reactive({
   volume: 0.8,
   resolvedSourceName: "",
   resolvedQuality: "",
+  audioOutputError: "",
 });
 
+const settings = useSettingsStore();
 let audio = null;
 let generation = 0;
 let loadedGeneration = -1;
 let pendingSeekSeconds = 0;
 let playbackBlocked = false;
+let sleepInhibitorApplied = false;
+let sleepInhibitorQueue = Promise.resolve();
+let audioPreferenceGeneration = 0;
+let audioOutputSnapshot = "";
+let audioOutputSnapshotReady = false;
+let audioOutputMonitorStarted = false;
+let audioOutputRefresh = Promise.resolve();
 
 function trackKey(track) {
   if (!track) return "";
@@ -61,6 +77,12 @@ function setError(message) {
   state.error = String(message || "播放失败");
   state.isLoading = false;
   state.isPlaying = false;
+}
+
+function pausePlaybackInternal() {
+  state.isPlaying = false;
+  playbackBlocked = false;
+  audio?.pause();
 }
 
 function audioErrorMessage(error) {
@@ -99,8 +121,12 @@ async function playAudio() {
   if (!player || loadedGeneration !== generation || !player.getAttribute("src")) {
     return false;
   }
+  const resumeOutput = resumeAudioOutput().catch((error) => {
+    console.warn("恢复音频输出失败", error);
+  });
   try {
     await player.play();
+    await resumeOutput;
     if (loadedGeneration !== generation) return false;
     playbackBlocked = false;
     state.error = "";
@@ -156,6 +182,7 @@ function ensureAudio() {
   if (typeof Audio === "undefined") return null;
   audio = new Audio();
   audio.preload = "auto";
+  audio.crossOrigin = "anonymous";
   audio.volume = state.volume;
   audio.addEventListener("loadedmetadata", () => {
     if (!audio || loadedGeneration !== generation) return;
@@ -198,6 +225,7 @@ function ensureAudio() {
     setError(audioErrorMessage({ target: audio }));
   });
   audio.addEventListener("ended", handleEnded);
+  void syncAudioPreferences();
   return audio;
 }
 
@@ -279,7 +307,7 @@ function retry() {
 async function loadTrack(track, requestedGeneration) {
   let resolved;
   try {
-    resolved = await resolveMusicUrl(track);
+    resolved = await resolveMusicUrl(track, settings.playback.qualityPriority);
   } catch (error) {
     if (requestedGeneration !== generation) return;
     setError(error?.message || error || "无法解析当前歌曲的播放地址");
@@ -303,6 +331,112 @@ async function loadTrack(track, requestedGeneration) {
   }
 }
 
+async function syncAudioPreferences() {
+  if (!audio) return;
+  const requestedGeneration = ++audioPreferenceGeneration;
+  try {
+    await applyAudioOutputPreferences(audio, {
+      maxOutputChannelCount: settings.playback.maxOutputChannelCount,
+      mediaDeviceId: settings.playback.mediaDeviceId,
+    });
+    if (requestedGeneration !== audioPreferenceGeneration) return;
+    state.audioOutputError = "";
+  } catch (error) {
+    if (requestedGeneration !== audioPreferenceGeneration) return;
+    state.audioOutputError = String(error?.message || error || "音频输出设置应用失败");
+    console.warn("音频输出设置应用失败", error);
+  }
+}
+
+function scheduleSleepInhibitorSync() {
+  sleepInhibitorQueue = sleepInhibitorQueue
+    .then(async () => {
+      const enabled = state.isPlaying && settings.playback.powerSaveBlocker;
+      if (enabled === sleepInhibitorApplied) return;
+      await setPlaybackSleepInhibitor(enabled);
+      sleepInhibitorApplied = enabled;
+    })
+    .catch((error) => {
+      console.warn("同步播放防休眠状态失败", error);
+    });
+}
+
+async function refreshAudioOutputState({ pauseOnChange }) {
+  try {
+    const devices = await listAudioOutputDevices();
+    const selectedDeviceId = settings.playback.mediaDeviceId;
+    const selectedDeviceExists = selectedDeviceId === "default"
+      || devices.some((device) => device.deviceId === selectedDeviceId);
+
+    if (!selectedDeviceExists) {
+      if (pauseOnChange && state.isPlaying && settings.playback.pauseOnDeviceChange) {
+        pausePlaybackInternal();
+      }
+      try {
+        await settings.setMediaDeviceId("default");
+      } catch (error) {
+        console.warn("恢复默认音频输出设备失败", error);
+      }
+    }
+
+    const effectiveDeviceId = selectedDeviceExists ? selectedDeviceId : "default";
+    const signature = activeAudioOutputSignature(devices, effectiveDeviceId);
+    if (
+      pauseOnChange
+      && audioOutputSnapshotReady
+      && signature !== audioOutputSnapshot
+      && state.isPlaying
+      && settings.playback.pauseOnDeviceChange
+    ) {
+      pausePlaybackInternal();
+    }
+    audioOutputSnapshot = signature;
+    audioOutputSnapshotReady = true;
+  } catch (error) {
+    console.warn("读取音频输出设备失败", error);
+  }
+}
+
+function queueAudioOutputRefresh(pauseOnChange) {
+  audioOutputRefresh = audioOutputRefresh
+    .then(() => refreshAudioOutputState({ pauseOnChange }))
+    .catch((error) => {
+      console.warn("刷新音频输出设备失败", error);
+    });
+}
+
+function startAudioOutputMonitoring() {
+  if (audioOutputMonitorStarted) return;
+  audioOutputMonitorStarted = true;
+  queueAudioOutputRefresh(false);
+  if (typeof navigator !== "undefined" && navigator.mediaDevices?.addEventListener) {
+    navigator.mediaDevices.addEventListener("devicechange", () => {
+      queueAudioOutputRefresh(true);
+      if (settings.playback.maxOutputChannelCount) {
+        void syncAudioPreferences();
+      }
+    });
+  }
+}
+
+watch(
+  () => [settings.playback.maxOutputChannelCount, settings.playback.mediaDeviceId],
+  () => {
+    void syncAudioPreferences();
+  },
+);
+watch(
+  () => settings.playback.mediaDeviceId,
+  () => {
+    queueAudioOutputRefresh(false);
+  },
+);
+watch(
+  () => state.isPlaying && settings.playback.powerSaveBlocker,
+  scheduleSleepInhibitorSync,
+);
+startAudioOutputMonitoring();
+
 export function usePlayerStore() {
   return {
     navigationItems,
@@ -321,6 +455,7 @@ export function usePlayerStore() {
     get volume() { return state.volume; },
     get resolvedSourceName() { return state.resolvedSourceName; },
     get resolvedQuality() { return state.resolvedQuality; },
+    get audioOutputError() { return state.audioOutputError; },
     get hasPrevious() {
       return state.currentIndex >= 0
         && (state.shuffle || state.currentIndex > 0 || (state.repeatMode === "all" && state.queue.length > 1));
@@ -341,9 +476,7 @@ export function usePlayerStore() {
       return setCurrent(index, true);
     },
     pause() {
-      state.isPlaying = false;
-      playbackBlocked = false;
-      audio?.pause();
+      pausePlaybackInternal();
     },
     seek(seconds) {
       const duration = state.durationSeconds;
@@ -366,8 +499,7 @@ export function usePlayerStore() {
         return false;
       }
       if (state.isPlaying) {
-        state.isPlaying = false;
-        audio?.pause();
+        pausePlaybackInternal();
         return false;
       }
       return resumeCurrent();
@@ -395,8 +527,7 @@ export function usePlayerStore() {
             ? 0
             : -1;
       if (target < 0) {
-        state.isPlaying = false;
-        audio?.pause();
+        pausePlaybackInternal();
         return false;
       }
       return setCurrent(target, true);
