@@ -1,7 +1,9 @@
 #[allow(non_snake_case)]
 mod MusicSourceAdapter;
+mod app_settings;
 #[cfg(desktop)]
 mod desktop;
+mod locale;
 mod playback;
 mod storage;
 
@@ -18,6 +20,8 @@ pub fn run() {
         storage::command::save_favorite_playlist,
         storage::command::list_favorite_playlists,
         storage::command::remove_favorite_playlist,
+        app_settings::get_app_settings,
+        app_settings::update_app_settings,
         storage::command::write_user_file,
         storage::command::read_user_file,
         storage::command::delete_user_file,

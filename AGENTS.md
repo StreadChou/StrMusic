@@ -81,7 +81,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 桌面壳层由左侧导航、可伸缩内容区和条件渲染的底部播放器组成；底部播放器仅在逻辑层存在当前曲目时挂载，不能使用固定定位或为不存在的播放器预留空白。
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。
 - 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
-- 主进程负责文件系统、媒体扫描、SQLite 持久化和平台 API；外部歌单收藏、自定义音乐源配置等持久化数据通过 `src-tauri/src/storage/` 管理，数据库使用版本化迁移并放在系统应用数据目录；渲染进程逻辑层负责播放队列、当前曲目、收藏和音乐源列表等前端状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
+- 主进程负责文件系统、媒体扫描、SQLite 持久化和平台 API；外部歌单收藏、自定义音乐源配置和应用设置等持久化数据通过 `src-tauri/src/storage/` 管理，数据库使用版本化迁移并放在系统应用数据目录。应用设置使用 `app_settings` KV 表保存，Rust 设置服务负责校验值并合并默认配置；未保存语言时按系统首选语言匹配支持列表，自动检测结果不写入数据库，无法匹配时回退 `en-US`。前端由 `src/logic/settingsStore.js` 维护唯一配置状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
 - 自定义音乐源配置支持 URL 和本地 LX Music 脚本导入，由 Rust 侧完成协议、私网地址、大小和编码校验并存入 SQLite。启用后的音乐源按排序参与播放地址解析，脚本只能运行在隐藏的 `music-source-runtime` WebView 中，并通过受限的 `source_runtime_http` 代理访问网络；不得把脚本直接注入主窗口，也不得向 WebView 开放通用网络、文件或系统权限。解析失败要按音乐源顺序和音质候选降级，并向用户返回可恢复错误。
 - 在线播放命令 `resolve_music_url` 由 Rust 校验平台、音质、曲目 ID 和播放元数据；解析出的媒体地址必须登记为短期 token，通过 `strmusic-media` 协议只向桌面主窗口提供，不得让前端直接加载任意外部媒体地址。自定义音乐源播放目前仅支持桌面端。
 - 播放队列、当前曲目、播放/暂停、进度、循环、随机和音量由 `src/logic/playerStore.js` 统一维护；UI 只调用 store 方法，不直接维护第二份播放状态。音频加载与切歌使用 generation 标记避免快速操作产生竞态。

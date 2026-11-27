@@ -4,6 +4,9 @@ use tauri::{
     tray::TrayIconBuilder,
 };
 
+#[cfg(target_os = "macos")]
+mod menu;
+
 const MAIN_WINDOW: &str = "main";
 
 fn show_main_window(app: &AppHandle) -> tauri::Result<()> {
@@ -28,6 +31,14 @@ fn restore(app: &AppHandle) {
 fn setup_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     crate::storage::initialize(app.handle())?;
     crate::playback::initialize(app.handle());
+    #[cfg(target_os = "macos")]
+    {
+        let locale = app
+            .state::<crate::storage::AppStorage>()
+            .get_app_settings()?
+            .locale;
+        menu::apply(app.handle(), &locale)?;
+    }
     let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "tray-quit", "退出 StrMusic", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -63,6 +74,9 @@ pub fn run(builder: Builder<Wry>, mut context: Context<Wry>) -> tauri::Result<()
             Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     }
 
+    #[cfg(target_os = "macos")]
+    let builder = builder.enable_macos_default_menu(false);
+
     let app = builder
         .setup(setup_tray)
         .on_window_event(|window, event| {
@@ -87,4 +101,9 @@ pub fn run(builder: Builder<Wry>, mut context: Context<Wry>) -> tauri::Result<()
         }
     });
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn apply_app_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
+    menu::apply(app, locale)
 }

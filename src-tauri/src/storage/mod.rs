@@ -3,6 +3,7 @@ mod error;
 mod file_store;
 pub mod models;
 mod music_source;
+mod settings;
 
 use database::Database;
 use error::StorageError;
@@ -34,6 +35,17 @@ impl AppStorage {
     pub fn files(&self) -> &FileStore {
         &self.files
     }
+    pub fn get_app_settings(&self) -> Result<AppSettings, StorageError> {
+        self.database.get_app_settings()
+    }
+
+    pub fn update_app_settings(
+        &self,
+        request: UpdateAppSettingsRequest,
+    ) -> Result<AppSettings, StorageError> {
+        self.database.update_app_settings(request)
+    }
+
     pub(crate) fn enabled_music_source_refs(
         &self,
     ) -> Result<Vec<MusicSourceRuntimeRef>, StorageError> {

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities, online media commands, custom music source management, and local user data storage for the StrMusic main window",
+  "description": "Core capabilities, online media commands, custom music source management, app settings, and local user data storage for the StrMusic main window",
   "windows": [
     "main"
   ],
@@ -17,6 +17,8 @@
     "allow-save-favorite-playlist",
     "allow-list-favorite-playlists",
     "allow-remove-favorite-playlist",
+    "allow-get-app-settings",
+    "allow-update-app-settings",
     "allow-write-user-file",
     "allow-read-user-file",
     "allow-delete-user-file",
