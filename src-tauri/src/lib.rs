@@ -53,12 +53,6 @@ pub fn run() {
             playback::commands::resolve_next_music_url,
             playback::commands::confirm_music_url_playback,
             playback::commands::cancel_music_url_resolution,
-            playback::commands::source_runtime_bootstrap,
-            playback::commands::source_runtime_start,
-            playback::commands::source_runtime_inited,
-            playback::commands::source_runtime_failed,
-            playback::commands::source_runtime_response,
-            playback::commands::source_runtime_http,
             playback::sleep::set_playback_sleep_inhibitor
         ]);
     #[cfg(desktop)]

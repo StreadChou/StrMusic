@@ -1,4 +1,5 @@
 use crate::storage::validate_remote_url;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{
     Client, Method, Url,
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -38,6 +39,8 @@ pub struct SourceHttpOptions {
     #[serde(default)]
     pub form_data: Option<Value>,
     #[serde(default)]
+    pub binary: bool,
+    #[serde(default)]
     pub timeout: Option<u64>,
 }
 
@@ -51,6 +54,8 @@ pub struct SourceHttpResponse {
     pub url: String,
     pub raw: String,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_base64: Option<String>,
 }
 
 pub async fn request(request: SourceHttpRequest) -> Result<SourceHttpResponse, String> {
@@ -71,11 +76,9 @@ pub async fn request(request: SourceHttpRequest) -> Result<SourceHttpResponse, S
         body,
         form,
         form_data,
+        binary,
         timeout: request_timeout,
     } = request.options;
-    if form_data.is_some() {
-        return Err("当前版本暂不支持 LX Music 的 formData 请求".to_owned());
-    }
     let method = method
         .as_deref()
         .unwrap_or("GET")
@@ -113,13 +116,25 @@ pub async fn request(request: SourceHttpRequest) -> Result<SourceHttpResponse, S
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     }
     let mut builder = client.request(method, url).timeout(timeout);
+    if form.is_some() && form_data.is_some() {
+        return Err("音乐源请求不能同时设置 form 和 formData".to_owned());
+    }
+    if (form.is_some() || form_data.is_some()) && body.is_some() {
+        return Err("音乐源请求不能同时设置 body 和表单".to_owned());
+    }
     if let Some(form) = form {
-        if body.is_some() {
-            return Err("音乐源请求不能同时设置 body 和 form".to_owned());
-        }
         let fields = form_fields(form)?;
         builder = builder.headers(headers);
         builder = builder.form(&fields);
+    } else if let Some(form_data) = form_data {
+        let fields = form_fields(form_data)?;
+        headers.remove(CONTENT_TYPE);
+        let mut multipart = reqwest::multipart::Form::new();
+        for (name, value) in fields {
+            multipart = multipart.text(name, value);
+        }
+        builder = builder.headers(headers);
+        builder = builder.multipart(multipart);
     } else if let Some(body) = body.take() {
         let body = body_bytes(body)?;
         builder = builder.headers(headers);
@@ -151,7 +166,12 @@ pub async fn request(request: SourceHttpRequest) -> Result<SourceHttpResponse, S
         }
         bytes.extend_from_slice(&chunk);
     }
-    let raw = String::from_utf8_lossy(&bytes).into_owned();
+    let raw = if binary {
+        String::new()
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let data_base64 = binary.then(|| STANDARD.encode(&bytes));
     Ok(SourceHttpResponse {
         status_code: status.as_u16(),
         status_message: status.canonical_reason().unwrap_or_default().to_owned(),
@@ -160,6 +180,7 @@ pub async fn request(request: SourceHttpRequest) -> Result<SourceHttpResponse, S
         url: sanitized_url(&final_url)?,
         raw: raw.clone(),
         body: raw,
+        data_base64,
     })
 }
 

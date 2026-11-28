@@ -66,23 +66,6 @@ pub struct RuntimeSourceCapability {
     pub qualitys: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeScriptInfo {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub author: String,
-    pub version: String,
-    pub homepage: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceRuntimeBootstrap {
-    pub source: RuntimeScriptInfo,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceRuntimeInitRequest {

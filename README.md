@@ -12,6 +12,7 @@ StrMusic 是一个本地优先的音乐播放器，目标是使用同一套界�
 - Quasar 2（UMD）
 - Vite
 - pnpm
+- QuickJS（`rquickjs`，仅桌面端自定义音乐源运行时）
 
 Quasar 不通过 Quasar CLI 或 `@quasar/vite-plugin` 接入：
 
@@ -79,9 +80,9 @@ src/logic/                搜索、歌单目录、排行榜和播放器等渲染
 src/ui/desktop/pages/     桌面主页、搜索页、歌单广场、排行榜与歌单详情页
 src-tauri/                Tauri/Rust 应用与平台工程
 src-tauri/src/MusicSourceAdapter/  音乐源中转层、搜索适配器、歌单目录、排行榜和媒体数据命令
-src-tauri/src/playback/   音乐源运行时、播放地址解析与本地媒体代理
+src-tauri/src/playback/   音乐源 QuickJS 运行时、播放地址解析与本地媒体代理
 src-tauri/capabilities/   Tauri v2 权限能力
-public/                   静态资源、favicon 与 LX 音乐源运行时页面
+public/                   静态资源与 favicon
 ```
 
 ## 当前界面
@@ -105,7 +106,7 @@ public/                   静态资源、favicon 与 LX 音乐源运行时页面
 
 ## 音乐源配置
 
-启用后的 LX Music 音乐源会按列表顺序依次尝试解析在线歌曲的播放地址。脚本在独立的隐藏 WebView 中执行，只能通过受控的 Rust HTTP 代理访问网络，不获得主窗口、本地文件或通用系统权限。导入文件需要包含 LX Music 自定义源格式的头部信息注释，例如：
+启用后的 LX Music 音乐源会并行参与在线歌曲的播放地址解析。每个音乐源运行在独立 Rust worker 线程的 QuickJS 上下文里，只能通过受限 `lx` API 和受控原生桥使用计时器与 Rust HTTP 客户端，不创建 WebView，也不获得主窗口、本地文件或通用系统权限。导入文件需要包含 LX Music 自定义源格式的头部信息注释，例如：
 
 ```js
 /*!
@@ -118,7 +119,7 @@ public/                   静态资源、favicon 与 LX 音乐源运行时页面
 
 URL 导入由 Rust 后端下载，仅接受不含账号信息的 HTTP/HTTPS 地址，拒绝本机、私有网络和 IPv4 映射私网地址；脚本上限 9 MB，最多跟随 3 次重定向，并要求 UTF-8 编码。本地文件由用户通过文件选择器显式选取，WebView 只读取所选内容，Rust 侧再解析并写入 SQLite。相同脚本不能重复导入。
 
-后端命令位于 `src-tauri/src/storage/mod.rs`，脚本校验和远程下载位于 `src-tauri/src/storage/music_source.rs`。脚本原文存入数据库但不会返回列表接口；列表只暴露元数据、来源引用和脚本大小。播放时由 `src-tauri/src/playback/` 启动隔离运行时、转发受限网络请求，并将解析出的媒体地址转换为只对主窗口开放的本地代理地址。
+后端命令位于 `src-tauri/src/storage/mod.rs`，脚本校验和远程下载位于 `src-tauri/src/storage/music_source.rs`。脚本原文存入数据库但不会返回列表接口；列表只暴露元数据、来源引用和脚本大小。播放时由 `src-tauri/src/playback/runtime/` 为每个音乐源启动独立 QuickJS worker，通过原生桥转发受限网络请求和计时事件，并将解析出的媒体地址转换为只对主窗口开放的本地代理地址。
 
 ## 搜索架构
 
@@ -146,7 +147,7 @@ Rust 侧在 `src-tauri/src/MusicSourceAdapter/` 下组织对外命令、中转�
 
 ## 在线播放架构
 
-在线播放地址由 Rust 主进程解析。`resolve_music_url` 校验平台、音质优先顺序和曲目元数据后，同时向所有支持该平台的 LX Music 音乐源发起解析；每个音乐源运行在独立的隐藏 `music-source-runtime-<id>` WebView 中，通过受控 `source_runtime_http` 命令发起网络请求。首个成功结果会立即登记为短期媒体 token 并返回，其他候选继续保留在解析会话中；前端的音频稳定播放约 1 秒后通过 `confirm_music_url_playback` 确认并释放其余候选，若播放报错则通过 `resolve_next_music_url` 取下一个候选。切歌或停止会取消会话。单个音乐源内部仍按用户设置的音质顺序降级，全部失败时按音乐源启用顺序汇总错误。后端同一时间只保留一个解析会话，候选队列有界，并有 3 分钟硬超时兜底，避免后台任务和候选无限累积。媒体地址只向桌面主窗口暴露 `strmusic-media` 代理，避免把任意网络能力开放给 WebView。
+在线播放地址由 Rust 主进程解析。`resolve_music_url` 校验平台、音质优先顺序和曲目元数据后，同时向所有支持该平台的 LX Music 音乐源发起解析；每个音乐源运行在独立 Rust worker 线程的 QuickJS 上下文中，通过受控原生桥发起计时器和网络请求，不创建隐藏 WebView。QuickJS 运行时限制内存、栈和执行时长，原生桥限制并发 HTTP 请求、有界原生事件队列和请求载荷；解析响应同时绑定来源音乐源、脚本版本和运行实例，旧实例不能完成新实例的请求。首个成功结果会立即登记为短期媒体 token 并返回，其他候选继续保留在解析会话中；前端的音频稳定播放约 1 秒后通过 `confirm_music_url_playback` 确认并释放其余候选，若播放报错则通过 `resolve_next_music_url` 取下一个候选。切歌或停止会取消会话。单个音乐源内部仍按用户设置的音质顺序降级，全部失败时按音乐源启用顺序汇总错误。后端同一时间只保留一个解析会话，候选队列有界，并有 3 分钟硬超时兜底，避免后台任务和候选无限累积。媒体地址只向桌面主窗口暴露 `strmusic-media` 代理，避免把任意网络能力开放给 WebView。
 
 当前曲目解析成功后，前端会通过 `prefetch_music_url` 按顺序播放队列预取相邻曲目：优先下一首，再预取上一首；循环模式为「列表循环」时会覆盖首尾。后台预取会在注册媒体 token 前用受控 Range 请求探测地址，校验 HTTP 状态、文件大小、音频 MIME 和常见文件头；不可播放时继续尝试同一音源的其他音质及下一个音源。切到下一首时，当前曲目未发生播放错误的地址会保留给上一曲，回切时优先复用。预取只缓存媒体地址、不创建额外解析会话，缓存最多保留 4 项；停止播放、队列变化或音质优先级变化后会移除不再相邻的条目。随机播放不预取，避免无法确定目标时产生无效请求。
 
@@ -159,7 +160,7 @@ src/ui/desktop/pages/*
   -> Tauri invoke("resolve_music_url" / "prefetch_music_url")
   -> src-tauri/src/playback/commands.rs
   -> src-tauri/src/playback/runtime.rs
-     -> 每个音乐源一个隐藏 WebView，并行解析并保留后备候选
+     -> 每个音乐源一个独立 QuickJS worker，并行解析并保留后备候选
      -> src-tauri/src/playback/probe.rs，预取地址注册前验证可播放性
      -> src-tauri/src/playback/network.rs
   -> src-tauri/src/playback/media.rs

@@ -1,11 +1,7 @@
 #[cfg(desktop)]
 use super::models::{ValidatedPlaybackRequest, lx_music_info, quality_candidates};
 use super::{
-    models::{
-        ResolveMusicUrlRequest, ResolvedMusicUrl, SourceRuntimeFailureRequest,
-        SourceRuntimeInitRequest, SourceRuntimeResponseRequest, validate_request,
-    },
-    network::{self, SourceHttpRequest, SourceHttpResponse},
+    models::{ResolveMusicUrlRequest, ResolvedMusicUrl, validate_request},
     probe::ensure_playable_media_url,
     runtime::{MusicResolutionResult, PlaybackRuntime},
 };
@@ -23,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 #[cfg(desktop)]
 use tauri::Manager;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, State};
 #[cfg(desktop)]
 use tokio::sync::{mpsc, oneshot};
 
@@ -56,27 +52,25 @@ pub async fn resolve_music_url(
 
 #[tauri::command]
 pub async fn prefetch_music_url(
-    app: AppHandle,
     runtime: State<'_, PlaybackRuntime>,
     storage: State<'_, AppStorage>,
     request: ResolveMusicUrlRequest,
 ) -> Result<ResolvedMusicUrl, String> {
     #[cfg(not(desktop))]
     {
-        let _ = (app, runtime, storage, request);
+        let _ = (runtime, storage, request);
         return Err("自定义音乐源播放目前仅支持桌面端".to_owned());
     }
 
     #[cfg(desktop)]
     {
         let request = validate_request(request)?;
-        prefetch_validated(&app, runtime.inner(), storage.inner(), request).await
+        prefetch_validated(runtime.inner(), storage.inner(), request).await
     }
 }
 
 #[cfg(desktop)]
 async fn prefetch_validated(
-    app: &AppHandle,
     runtime: &PlaybackRuntime,
     storage: &AppStorage,
     request: ValidatedPlaybackRequest,
@@ -94,7 +88,7 @@ async fn prefetch_validated(
         for (index, source) in sources.into_iter().enumerate() {
             attempts.push(async move {
                 let result =
-                    resolve_from_source(app, runtime, storage, &source, request, "", true).await;
+                    resolve_from_source(runtime, storage, &source, request, "", true).await;
                 (index, result)
             });
         }
@@ -171,7 +165,6 @@ async fn run_resolution_attempts(
 ) {
     let runtime = app.state::<PlaybackRuntime>();
     let storage = app.state::<AppStorage>();
-    let app = &app;
     let runtime = &runtime;
     let storage = &storage;
     let session_id = &session_id;
@@ -182,8 +175,7 @@ async fn run_resolution_attempts(
     for (index, source) in sources.into_iter().enumerate() {
         attempts.push(async move {
             let result =
-                resolve_from_source(app, runtime, storage, &source, request, session_id, false)
-                    .await;
+                resolve_from_source(runtime, storage, &source, request, session_id, false).await;
             (index, result)
         });
     }
@@ -247,7 +239,6 @@ fn resolution_error(errors: Vec<String>) -> String {
 
 #[cfg(desktop)]
 async fn resolve_from_source(
-    app: &AppHandle,
     runtime: &PlaybackRuntime,
     storage: &AppStorage,
     source: &MusicSourceRuntimeRef,
@@ -264,7 +255,7 @@ async fn resolve_from_source(
         .music_source_runtime_config(source.id)
         .map_err(|error| format!("{}：{error}", source.name))?;
     runtime
-        .ensure_ready(app, config)
+        .ensure_ready(config)
         .await
         .map_err(|error| format!("{}：{error}", source.name))?;
     let supported = runtime
@@ -356,80 +347,4 @@ pub fn cancel_music_url_resolution(
     session_id: String,
 ) -> Result<(), String> {
     runtime.cancel_resolution_session(&session_id)
-}
-
-#[tauri::command]
-pub fn source_runtime_bootstrap(
-    webview: WebviewWindow,
-    runtime: State<'_, PlaybackRuntime>,
-) -> Result<super::models::SourceRuntimeBootstrap, String> {
-    ensure_runtime_window(&webview, runtime.inner())?;
-    runtime.bootstrap(webview.label())
-}
-
-#[tauri::command]
-pub fn source_runtime_start(
-    webview: WebviewWindow,
-    runtime: State<'_, PlaybackRuntime>,
-) -> Result<(), String> {
-    ensure_runtime_window(&webview, runtime.inner())?;
-    runtime.start(webview.label())
-}
-
-#[tauri::command]
-pub fn source_runtime_inited(
-    webview: WebviewWindow,
-    runtime: State<'_, PlaybackRuntime>,
-    request: SourceRuntimeInitRequest,
-) -> Result<(), String> {
-    ensure_runtime_window(&webview, runtime.inner())?;
-    runtime.inited(
-        webview.label(),
-        request.status,
-        request.message,
-        request.sources,
-    )
-}
-
-#[tauri::command]
-pub fn source_runtime_failed(
-    webview: WebviewWindow,
-    runtime: State<'_, PlaybackRuntime>,
-    request: SourceRuntimeFailureRequest,
-) {
-    runtime.failed(webview.label(), request.message);
-}
-
-#[tauri::command]
-pub fn source_runtime_response(
-    webview: WebviewWindow,
-    runtime: State<'_, PlaybackRuntime>,
-    request: SourceRuntimeResponseRequest,
-) -> Result<(), String> {
-    ensure_runtime_window(&webview, runtime.inner())?;
-    runtime.complete_response(
-        webview.label(),
-        request.request_id,
-        request.status,
-        request.url,
-        request.message,
-    )
-}
-
-#[tauri::command]
-pub async fn source_runtime_http(
-    webview: WebviewWindow,
-    runtime: State<'_, PlaybackRuntime>,
-    request: SourceHttpRequest,
-) -> Result<SourceHttpResponse, String> {
-    ensure_runtime_window(&webview, runtime.inner())?;
-    network::request(request).await
-}
-
-fn ensure_runtime_window(webview: &WebviewWindow, runtime: &PlaybackRuntime) -> Result<(), String> {
-    if runtime.is_runtime_window(webview.label()) {
-        Ok(())
-    } else {
-        Err("音乐源运行时调用来源无效".to_owned())
-    }
 }
