@@ -139,7 +139,9 @@ Android 构建产物会收集到 `artifacts/android/`，该目录不会提交到
 
 推送 `v*` 标签会触发 GitHub Actions 发布流程。桌面端提供 Windows x86_64/ARM64、macOS Intel/Apple Silicon，以及 Linux x86_64 的 AppImage、Debian 和 RPM 包；Android 提供 ARM64-v8a APK 和包含 ARM64、ARMv7、x86、x86_64 的通用 APK。Linux 的 AppImage 适合大多数发行版，Debian 包适合 Ubuntu/Debian 系统，RPM 包适合 Fedora/RHEL 系统。
 
-正式发布前，请在仓库 Secrets 配置 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`、Apple Developer 签名变量、Windows 代码签名变量，以及 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置 Android 密钥时，测试流程会自动生成临时签名密钥（不可用于后续升级安装）。
+本项目的 GitHub Actions 默认生成可直接下载和安装的未签名桌面包，不需要 Apple Developer 账号、Windows 代码签名证书或任何付费服务。macOS 可能在首次打开时提示「无法验证开发者」，用户可在系统设置中允许打开；Windows 可能显示 SmartScreen 提示，用户可选择保留并运行。Linux 包不需要开发者账号，Android APK 使用仓库内生成的测试密钥即可直接侧载。
+
+如需系统信任标识，再自行配置 Apple Developer、Windows 代码签名证书；如需 Tauri 自动更新，可免费生成 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，这两项不是开发者账号，也不是付费证书。正式 Android 发布时建议配置并长期保留 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，这样后续版本可以覆盖安装升级；测试流程未配置时会生成临时密钥。
 
 ## 项目结构
 

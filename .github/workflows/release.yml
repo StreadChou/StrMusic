@@ -85,7 +85,8 @@ jobs:
           releaseDraft: false
           prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
           retryAttempts: 3
-          args: --target ${{ matrix.target }} ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') && '--no-sign' || '' }}
+          # Direct-download builds do not require Apple or Windows developer certificates.
+          args: --target ${{ matrix.target }} --no-sign
 
   android:
     name: Android ${{ matrix.kind }}
