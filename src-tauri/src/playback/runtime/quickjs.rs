@@ -52,6 +52,11 @@ const MAX_CRYPTO_INPUT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ZLIB_INPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ZLIB_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
+#[cfg(desktop)]
+const RUNTIME_ENV: &str = "desktop";
+#[cfg(mobile)]
+const RUNTIME_ENV: &str = "mobile";
+
 pub type MusicResolutionResult = Result<ResolvedMusicUrl, String>;
 pub type MusicResolutionReceiver = Arc<AsyncMutex<mpsc::Receiver<MusicResolutionResult>>>;
 
@@ -582,8 +587,9 @@ fn run_quickjs_session(
             "homepage": config.homepage,
         });
         let bootstrap = format!(
-            "globalThis.__strmusicSourceInfo = {};\n",
-            serde_json::to_string(&source_info).map_err(|_| "无法序列化音乐源信息".to_owned())?
+            "globalThis.__strmusicSourceInfo = {};\nglobalThis.__strmusicEnv = {};\n",
+            serde_json::to_string(&source_info).map_err(|_| "无法序列化音乐源信息".to_owned())?,
+            serde_json::to_string(RUNTIME_ENV).map_err(|_| "无法序列化音乐源环境".to_owned())?
         );
         eval_script(
             &ctx,

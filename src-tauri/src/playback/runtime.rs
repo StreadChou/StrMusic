@@ -1,9 +1,3 @@
-#[cfg(desktop)]
-mod desktop;
+mod quickjs;
 
-#[cfg(desktop)]
-pub(crate) use desktop::{MusicResolutionResult, PlaybackRuntime};
-
-#[cfg(not(desktop))]
-#[derive(Default)]
-pub struct PlaybackRuntime;
+pub(crate) use quickjs::{MusicResolutionResult, PlaybackRuntime};

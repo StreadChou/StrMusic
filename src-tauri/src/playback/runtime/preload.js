@@ -6,11 +6,13 @@
   const nativeAes = globalThis.__strmusic_native_aes__;
   const nativeRsa = globalThis.__strmusic_native_rsa__;
   const source = globalThis.__strmusicSourceInfo || {};
+  const runtimeEnv = globalThis.__strmusicEnv === "mobile" ? "mobile" : "desktop";
   delete globalThis.__strmusic_native_call__;
   delete globalThis.__strmusic_native_zlib__;
   delete globalThis.__strmusic_native_aes__;
   delete globalThis.__strmusic_native_rsa__;
   delete globalThis.__strmusicSourceInfo;
+  delete globalThis.__strmusicEnv;
 
   if (typeof nativeCall !== "function") {
     throw new Error("音乐源原生桥不可用");
@@ -803,7 +805,7 @@
   const lx = {
     EVENT_NAMES,
     version: "2.0.0",
-    env: "desktop",
+    env: runtimeEnv,
     currentScriptInfo: {
       id: source.id,
       name: source.name,

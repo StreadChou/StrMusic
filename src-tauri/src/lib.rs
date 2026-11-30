@@ -55,7 +55,6 @@ pub fn run() {
             playback::commands::cancel_music_url_resolution,
             playback::sleep::set_playback_sleep_inhibitor
         ]);
-    #[cfg(desktop)]
     let builder = builder.register_asynchronous_uri_scheme_protocol(
         playback::media_protocol_name(),
         playback::media_protocol_handler,

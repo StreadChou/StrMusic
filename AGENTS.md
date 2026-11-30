@@ -6,7 +6,7 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 
 前端负责界面、播放状态和用户交互；Rust/Tauri 侧负责文件系统访问、媒体扫描、持久化及平台相关能力。涉及系统 API 的功能应优先放在 Rust 侧，通过明确的 Tauri command 暴露给前端。
 
-当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索、歌单目录、动态排行榜和自定义音乐源播放地址解析。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
+当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索、歌单目录、动态排行榜和自定义音乐源播放地址解析。桌面端与手机端使用各自独立的 UI，共享 `src/logic/` 中的状态和用例。手机端已支持前台音频播放和自定义音乐源解析；通知栏、后台播放与系统音频焦点尚未接入。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
 
 ## 技术栈
 
@@ -15,7 +15,7 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 - 前端框架：Vue 3
 - UI 组件库：Quasar 2，以 UMD 版本接入
 - 前端构建工具：Vite
-- 自定义音乐源运行时：QuickJS（`rquickjs`，仅桌面端）
+- 自定义音乐源运行时：QuickJS（`rquickjs`，桌面端与 Android；Android 构建通过 NDK bindgen）
 - 包管理器：跟随仓库现有的 lockfile；不要在同一个仓库混用 npm、pnpm、yarn
 
 Quasar 使用 UMD 资源方式加载，不引入 Quasar CLI 或 `@quasar/vite-plugin`。UMD 资源应随应用本地打包，不依赖运行时 CDN。
@@ -28,18 +28,22 @@ Quasar 使用 UMD 资源方式加载，不引入 Quasar CLI 或 `@quasar/vite-pl
 src/                     Vue 界面、Quasar 加载入口与全局样式
 src/logic/               跨平台搜索等渲染进程逻辑与服务封装
 src/ui/desktop/pages/    桌面端主页、搜索页与歌单详情页
+src/ui/mobile/pages/     手机端首页、歌单、排行榜、搜索、我的、歌单详情与设置页
+src/ui/mobile/components/ 手机端导航、播放器、歌单、弹层与通用交互组件
 src-tauri/               Rust 后端、Tauri 配置和平台工程
 src-tauri/src/MusicSourceAdapter/  音乐源中转层、命令、模型及平台适配器
 src-tauri/src/playback/       音乐源 QuickJS 运行时、播放地址解析与媒体代理
 src-tauri/src/storage/         SQLite、文件存储、迁移和本地用户数据命令
 src-tauri/src/           命令、服务、状态与平台适配代码
 src-tauri/src/desktop.rs  桌面托盘、主窗口生命周期与透明窗口配置
+src-tauri/tauri.mobile-preview.conf.json  桌面小窗预览手机尺寸界面的 Tauri 配置
 src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
 public/                  静态资源与 favicon
+artifacts/android/       Android 构建产物（已忽略，不提交）
 ```
 
-生成产物（`node_modules/`、`dist/`、`src-tauri/target/` 等）不要提交到版本库。
+生成产物（`node_modules/`、`dist/`、`src-tauri/target/`、`artifacts/` 等）不要提交到版本库。Android 构建完成后，包装脚本会把 APK/AAB 收集到 `artifacts/android/`；Cargo 与 Gradle 的中间缓存仍保留在各自标准目录中并全部忽略，不要手工移动工具管理目录。
 
 ## 常用命令
 
@@ -52,6 +56,9 @@ pnpm install
 # 直接启动 Tauri 桌面开发环境
 pnpm dev
 
+# 在 430 × 900 的 Tauri 桌面小窗中预览手机 UI
+pnpm dev-m
+
 # 仅在浏览器中调试前端（无 Tauri API）
 pnpm dev:web
 
@@ -62,11 +69,17 @@ pnpm tauri build
 # 仅构建前端资源
 pnpm build:web
 
-# 移动端初始化与开发
+# 移动端初始化
 pnpm tauri android init
-pnpm tauri android dev
 pnpm tauri ios init
-pnpm tauri ios dev
+
+# Android 开发与构建（自动为 QuickJS bindgen 配置 NDK clang/sysroot）
+pnpm android:dev
+pnpm android:build --debug --target aarch64 --apk
+# 构建产物统一收集到 artifacts/android/
+
+# 直接运行 Tauri Android 命令时，需自行设置 BINDGEN_EXTRA_CLANG_ARGS_<target>；
+# 推荐使用上面的 pnpm android:* 脚本。
 
 # Rust 格式与静态检查
 cargo fmt --manifest-path src-tauri/Cargo.toml
@@ -80,12 +93,17 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - 保持前端 UI、播放器状态、媒体访问和系统集成之间的边界清晰。
 - 前端按“渲染进程逻辑层 / 渲染进程 UI 层”分层：`src/logic/` 只放跨平台可复用的状态、领域模型和用例；`src/ui/desktop/` 与 `src/ui/mobile/` 分别承载平台专属布局、样式和交互，二者不得互相依赖。UI 可以通过逻辑层公开的接口复用播放、队列和导航能力，但不能直接修改另一平台 UI 的组件状态。
 - 桌面壳层由左侧导航、可伸缩内容区和条件渲染的底部播放器组成；底部播放器仅在逻辑层存在当前曲目时挂载，不能使用固定定位或为不存在的播放器预留空白。
+- 手机壳层使用底部四栏主导航（首页、歌单、排行榜、我的）和可展开的全屏播放页。存在当前曲目时，导航栏上方显示正在播放条，包含封面、同行排列的歌名与歌手、播放状态和进度，右侧提供上一首、播放暂停、下一首和播放列表操作，点击歌曲信息进入全屏播放页；全屏播放页打开时隐藏导航与播放条。除全屏播放页外所有页面常驻底部导航，并为播放条、导航栏和安全区预留滚动空间。“我的”页顶部使用「我的喜欢 / 我的歌单 / 收藏的歌单」三个集合分区，默认直接展示全部喜欢歌曲，自建歌单与收藏歌单以歌单列表展示；点击右侧搜索按钮时，header 通过动画切换为搜索框并自动聚焦，提交非空关键词后进入搜索结果页。歌单广场将平台收进一级分类行最左侧的下拉选择，一级分类直接加载歌单列表；一级分类包含二级菜单时，先在歌单区域平铺展示全部二级标签，选择标签后整组标签收缩到一级分类下方并加载对应歌单。从“我的”或歌单广场进入歌单详情再返回时，由 `mobilePageState.js` 保留当前分区、筛选条件、已展示列表和滚动位置。首页、歌单、排行榜等页面继续使用统一搜索式 header：左侧菜单、中间搜索框、右侧个人入口；搜索框聚焦后右侧切换为搜索按钮。header 背景延伸进系统状态栏，内容纵向滚动后进一步加深并吸顶。全屏播放页顶部展示歌曲名、歌手和专辑，右上角显示实际音频源与音质；封面下方按剩余空间自适应显示同步歌词，进度条上方提供播放队列、喜欢和歌词/封面切换，底部保留进度拖动、随机/循环和播放控制，不显示音量控制。
+- 手机端歌单详情统一使用 `#/playlist/remote/<平台>/<编号>`（歌单广场与收藏歌单）、`#/playlist/local/<歌单编号>`（自建歌单）和 `#/playlist/liked`（我喜欢的音乐），由 `MobilePlaylistDetailPage` 统一渲染自适应封面、歌单信息和曲目列表。公开歌单保留收藏与 Fork，自建/喜欢歌单保留封面操作，自建歌单额外保留编辑与删除；旧 `#/playlist/<平台>/<编号>`、`#/library/playlist/<编号>` 和 `#/library/liked` 仅作兼容解析。
+- 手机端入口支持 `?ui=mobile`、移动端 User-Agent 和 `max-width: 760px` 自动切换；`pnpm dev-m` 通过 `tauri.mobile-preview.conf.json` 仅调整桌面预览窗口尺寸，不改变正式桌面端窗口配置。手机端当前使用 WebView `Audio` 完成前台播放；通知栏、后台播放和系统音频焦点等能力需在后续原生播放服务中实现。
+- 手机端 WebView 必须禁用双指缩放、双击缩放和 WebView 内置缩放控件：Android 在 `MainActivity.onWebViewCreate` 中关闭缩放，前端同时固定 viewport 并使用 `touch-action` 和触摸手势守卫覆盖其他 WebView 环境；不得因此禁用页面正常的纵向与横向滚动。
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。关闭、最小化和最大化按钮支持 `windows` / `macos` 两套样式，样式保存在 `app_settings`；未保存时 macOS 使用 macOS 样式，其他系统使用 Windows 样式。
 - 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
 - 主进程负责文件系统、媒体扫描、SQLite 持久化和平台 API；外部歌单收藏、自定义音乐源配置和应用设置等持久化数据通过 `src-tauri/src/storage/` 管理，数据库使用版本化迁移并放在系统应用数据目录。应用设置使用 `app_settings` KV 表保存，Rust 设置服务负责校验值并合并默认配置；未保存语言时按系统首选语言匹配支持列表，自动检测结果不写入数据库，无法匹配时回退 `en-US`。五个内置平台的默认显示名固定为小莪音乐、小枸音乐、ICQ音乐、某某云音乐和小沽音乐，可通过系统设置按平台 ID 自定义；平台 ID 与显示名必须分离，搜索、歌单、榜单和播放界面统一从设置状态解析展示名，不得直接使用接口返回的 `source_name` 或硬编码原名。前端由 `src/logic/settingsStore.js` 和 `src/logic/userLibraryStore.js` 分别维护唯一的设置与用户歌单状态；渲染进程 UI 层只负责展示和用户操作，并通过明确的 store/service API 调用逻辑层。跨进程能力必须通过类型明确的 Tauri command 暴露。
 - 本地歌单与“我喜欢的音乐”共用 `user_playlists` / `user_playlist_tracks` 数据模型；“我喜欢的音乐”是 `kind=liked` 的唯一系统歌单，不能删除或改名。歌单封面支持自动使用最后加入歌曲的封面、固定选择歌单内歌曲封面，以及经前端裁剪后以 Base64 保存的自定义封面；后端必须校验图片类型、Base64 内容和大小。搜索、排行榜和公开歌单详情中的歌曲通过统一轨道表喜欢/取消喜欢，Fork 公开歌单时复制完整曲目和封面到用户歌单。
 - 自定义音乐源配置支持 URL 和本地 LX Music 脚本导入，由 Rust 侧完成协议、私网地址、大小和编码校验并存入 SQLite。启用后的音乐源同时参与播放地址解析，每个音乐源必须运行在独立 Rust worker 线程的 QuickJS runtime/context 中，并通过受限 `lx` API、受控计时器桥和 Rust HTTP 客户端访问网络；不得为音乐源创建隐藏 WebView，不得把脚本直接注入主窗口，也不得向脚本开放通用网络、文件或系统权限。QuickJS 运行时必须限制内存、栈和执行时长，原生桥限制并发请求、载荷大小、事件队列和定时器参数。多个音乐源并行解析，首个成功候选先返回但其余候选继续保留；前端必须在音频稳定播放后确认会话，或在播放失败时请求下一个候选，切歌和停止必须取消会话。后台同一时间只允许一个解析会话，候选通道必须有界并设置硬超时，避免任务、候选和待响应记录无限累积。单个音乐源内部按音质候选降级，全部失败时按启用顺序汇总可恢复错误。解析响应必须校验来源音乐源、脚本版本和运行实例，不能让旧实例或一个脚本完成另一个音乐源的请求。
-- 在线播放命令 `resolve_music_url` 由 Rust 校验平台、音质、曲目 ID 和播放元数据；解析出的媒体地址必须登记为短期 token，通过 `strmusic-media` 协议只向桌面主窗口提供，不得让前端直接加载任意外部媒体地址。自定义音乐源播放目前仅支持桌面端。
+- 在线播放命令 `resolve_music_url` 由 Rust 校验平台、音质、曲目 ID 和播放元数据；解析出的媒体地址必须登记为短期 token，通过 `strmusic-media` 协议只向主 WebView 提供，不得让前端直接加载任意外部媒体地址。桌面端使用 `strmusic-media://localhost/<token>`；Android 使用 Tauri/Wry 的 `http://strmusic-media.localhost/<token>` workaround。自定义音乐源播放已覆盖桌面端和 Android；iOS 尚未验证。
+- Android WebView 对 Wry 的 `*.localhost` 自定义协议仍会读取应用级 `usesCleartextTraffic`，因此 release 构建必须打开该开关，域名级 network-security-config 不能替代这一行为。网络安全配置仍需保持默认禁止明文流量，只对 `strmusic-media.localhost` 放行，并依靠 CSP 的 `media-src` 白名单限制 WebView 可加载的 HTTP 媒体地址；普通外网请求继续由 Rust HTTP 客户端处理。
 - 播放队列、当前曲目、播放/暂停、进度、循环、随机和音量由 `src/logic/playerStore.js` 统一维护；UI 只调用 store 方法，不直接维护第二份播放状态。音频加载与切歌使用 generation 标记避免快速操作产生竞态。当前曲目解析成功后应优先预取下一首、再预取上一首，列表循环时支持首尾相邻；切到下一首时应保留未失败的当前地址供上一曲复用。预取地址在缓存前必须由 Rust 侧做受控 Range 探测，验证 HTTP 状态、大小、音频 MIME 和常见文件头；不可播放时继续尝试该音源的其他音质及后续音源，不能把坏地址写入预取缓存。歌单详情页停留后应静默预测「播放全部」并优先预热前两首，离开页面必须撤销预测。预取缓存必须有界（最多 4 项），并在停止播放、队列变化和音质优先级变化时清理失效项；随机播放不预取。预取不能创建额外解析会话，切歌或离页后的旧预取结果必须丢弃。播放设置中的防休眠、音质优先级、最大声道数和音频输出设备同样由逻辑层应用；音质优先顺序默认 `320k → 128k → flac → flac24bit`，防休眠通过 Rust 命令和 `keepawake` 系统断言管理，音频输出设备能力依赖当前 WebView 的 `setSinkId` 支持。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；外部命令只能调用 `src-tauri/src/MusicSourceAdapter` 中的中转接口，由中转层归一化请求并选择 `platforms/<platform>/` 下的具体适配器。各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，前端只负责搜索输入、路由、结果展示和分页。
 - 排行榜目录与曲目同样由 Rust 主进程按平台动态获取，前端不得写死榜单 ID 或复用其他平台的榜单目录。榜单 ID、页码、页大小和曲目总量上限由中转层校验；曲目页使用固定行高虚拟滚动，并以平台总曲目数预先撑满滚动区域；用户首次滚动后通过 `load_all_ranking_tracks` 在后台一次性加载剩余曲目，不再使用「加载更多」。榜单选择和加载状态只保留在渲染进程内存中，不写入数据库。

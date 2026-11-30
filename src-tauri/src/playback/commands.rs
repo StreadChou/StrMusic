@@ -1,4 +1,3 @@
-#[cfg(desktop)]
 use super::models::{ValidatedPlaybackRequest, lx_music_info, quality_candidates};
 use super::{
     models::{ResolveMusicUrlRequest, ResolvedMusicUrl, validate_request},
@@ -6,28 +5,20 @@ use super::{
     runtime::{MusicResolutionResult, PlaybackRuntime},
 };
 use crate::storage::AppStorage;
-#[cfg(desktop)]
 use crate::storage::MusicSourceRuntimeRef;
-#[cfg(desktop)]
 use futures_util::{
     future::{Either, select},
     stream::{FuturesUnordered, StreamExt},
 };
-#[cfg(desktop)]
 use std::sync::Arc;
-#[cfg(desktop)]
 use std::time::Duration;
-#[cfg(desktop)]
 use tauri::Manager;
 use tauri::{AppHandle, State};
-#[cfg(desktop)]
 use tokio::sync::{mpsc, oneshot};
 
-#[cfg(desktop)]
 // The media URL can look valid before the WebView rejects it, so keep fallback candidates
 // briefly after the first result; the hard cap also releases sessions abandoned by the UI.
 const RESOLUTION_SESSION_TTL: Duration = Duration::from_secs(3 * 60);
-#[cfg(desktop)]
 const PREFETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[tauri::command]
@@ -37,17 +28,8 @@ pub async fn resolve_music_url(
     storage: State<'_, AppStorage>,
     request: ResolveMusicUrlRequest,
 ) -> Result<ResolvedMusicUrl, String> {
-    #[cfg(not(desktop))]
-    {
-        let _ = (app, runtime, storage, request);
-        return Err("自定义音乐源播放目前仅支持桌面端".to_owned());
-    }
-
-    #[cfg(desktop)]
-    {
-        let request = validate_request(request)?;
-        resolve_validated(&app, runtime.inner(), storage.inner(), request).await
-    }
+    let request = validate_request(request)?;
+    resolve_validated(&app, runtime.inner(), storage.inner(), request).await
 }
 
 #[tauri::command]
@@ -56,20 +38,10 @@ pub async fn prefetch_music_url(
     storage: State<'_, AppStorage>,
     request: ResolveMusicUrlRequest,
 ) -> Result<ResolvedMusicUrl, String> {
-    #[cfg(not(desktop))]
-    {
-        let _ = (runtime, storage, request);
-        return Err("自定义音乐源播放目前仅支持桌面端".to_owned());
-    }
-
-    #[cfg(desktop)]
-    {
-        let request = validate_request(request)?;
-        prefetch_validated(runtime.inner(), storage.inner(), request).await
-    }
+    let request = validate_request(request)?;
+    prefetch_validated(runtime.inner(), storage.inner(), request).await
 }
 
-#[cfg(desktop)]
 async fn prefetch_validated(
     runtime: &PlaybackRuntime,
     storage: &AppStorage,
@@ -105,7 +77,6 @@ async fn prefetch_validated(
         .map_err(|_| "预取播放地址超时".to_owned())?
 }
 
-#[cfg(desktop)]
 async fn resolve_validated(
     app: &AppHandle,
     runtime: &PlaybackRuntime,
@@ -154,7 +125,6 @@ async fn resolve_validated(
     }
 }
 
-#[cfg(desktop)]
 async fn run_resolution_attempts(
     app: AppHandle,
     sources: Vec<MusicSourceRuntimeRef>,
@@ -222,7 +192,6 @@ async fn run_resolution_attempts(
     runtime.finish_resolution_session(session_id);
 }
 
-#[cfg(desktop)]
 fn resolution_error(errors: Vec<String>) -> String {
     let detail = errors
         .into_iter()
@@ -237,7 +206,6 @@ fn resolution_error(errors: Vec<String>) -> String {
     }
 }
 
-#[cfg(desktop)]
 async fn resolve_from_source(
     runtime: &PlaybackRuntime,
     storage: &AppStorage,
@@ -306,29 +274,20 @@ pub async fn resolve_next_music_url(
     runtime: State<'_, PlaybackRuntime>,
     session_id: String,
 ) -> Result<ResolvedMusicUrl, String> {
-    #[cfg(not(desktop))]
-    {
-        let _ = (runtime, session_id);
-        return Err("自定义音乐源播放目前仅支持桌面端".to_owned());
-    }
-
-    #[cfg(desktop)]
-    {
-        let receiver = runtime.resolution_receiver(&session_id)?;
-        let next = {
-            let mut receiver = receiver.lock().await;
-            receiver.recv().await
-        };
-        match next {
-            Some(Ok(resolved)) => Ok(resolved),
-            Some(Err(error)) => {
-                runtime.finish_resolution_session(&session_id);
-                Err(error)
-            }
-            None => {
-                runtime.finish_resolution_session(&session_id);
-                Err("没有更多可用的音乐源候选".to_owned())
-            }
+    let receiver = runtime.resolution_receiver(&session_id)?;
+    let next = {
+        let mut receiver = receiver.lock().await;
+        receiver.recv().await
+    };
+    match next {
+        Some(Ok(resolved)) => Ok(resolved),
+        Some(Err(error)) => {
+            runtime.finish_resolution_session(&session_id);
+            Err(error)
+        }
+        None => {
+            runtime.finish_resolution_session(&session_id);
+            Err("没有更多可用的音乐源候选".to_owned())
         }
     }
 }

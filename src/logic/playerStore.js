@@ -251,8 +251,13 @@ function requestResolutionFallback(
   if (requestedGeneration !== generation) return;
   if (!resolutionAutoplay) return;
   if (failedCandidateId !== playbackCandidateId) return;
-  if (confirmedResolutionSessionId === resolutionSessionId) return;
-  if (!resolutionSessionId) {
+  if (
+    !resolutionSessionId
+    || confirmedResolutionSessionId === resolutionSessionId
+  ) {
+    // Prefetched and already-confirmed candidates have no reusable backend session.
+    resolutionSessionId = "";
+    confirmedResolutionSessionId = "";
     void resolveCurrentTrackFresh(requestedGeneration);
     return;
   }
