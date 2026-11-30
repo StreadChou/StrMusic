@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
+    "dev-m": "tauri dev --config src-tauri/tauri.mobile-preview.conf.json",
     "dev:web": "vite",
+    "android:dev": "node scripts/android.mjs dev",
+    "android:build": "node scripts/android.mjs build",
     "build": "tauri build",
     "build:web": "vite build",
     "tauri": "tauri"

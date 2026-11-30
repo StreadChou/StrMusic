@@ -12,6 +12,24 @@ dist
 dist-ssr
 *.local
 
+# Build outputs
+/artifacts/
+*.apk
+*.aab
+
+# Cargo and Android generated build state
+/src-tauri/target/
+/src-tauri/gen/schemas/
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/.kotlin/
+/src-tauri/gen/android/.tauri/
+/src-tauri/gen/android/build/
+/src-tauri/gen/android/buildSrc/.gradle/
+/src-tauri/gen/android/buildSrc/build/
+/src-tauri/gen/android/app/build/
+/src-tauri/gen/android/local.properties
+/src-tauri/gen/android/key.properties
+
 # Local environment files
 .env
 .env.*

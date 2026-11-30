@@ -271,11 +271,11 @@ fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
 }
 
 fn media_url_for_token(token: &str) -> String {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "android"))]
     {
         format!("http://{MEDIA_PROTOCOL}.localhost/{token}")
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         format!("{MEDIA_PROTOCOL}://localhost/{token}")
     }

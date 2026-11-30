@@ -13,6 +13,7 @@ const KUGOU_DETAILS_URL: &str = "https://m.kugou.com/app/i/getSongInfo.php";
 const KUWO_COVER_URL: &str = "https://artistpicserver.kuwo.cn/pic.web";
 const MIGU_SEARCH_URL: &str = "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do";
 const HIGH_RES_COVER_SIZE: &str = "800";
+const NETEASE_THUMBNAIL_COVER_SIZE: &str = "640";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -340,7 +341,9 @@ fn image_url(value: &str, variant: ImageVariant) -> Option<Url> {
     match host {
         "p1.music.126.net" | "p2.music.126.net" | "p3.music.126.net" | "p4.music.126.net" => {
             if variant == ImageVariant::Thumbnail {
-                url.set_query(Some("param=120y120"));
+                url.set_query(Some(&format!(
+                    "param={NETEASE_THUMBNAIL_COVER_SIZE}y{NETEASE_THUMBNAIL_COVER_SIZE}"
+                )));
             } else {
                 url.set_query(None);
             }
@@ -427,7 +430,7 @@ async fn read_limited(mut response: reqwest::Response, limit: usize) -> Option<V
 
 #[cfg(test)]
 mod tests {
-    use super::{upgrade_path_size, upgrade_qq_cover_url};
+    use super::{ImageVariant, image_url, upgrade_path_size, upgrade_qq_cover_url};
 
     #[test]
     fn upgrades_qq_cover_dimensions() {
@@ -450,5 +453,15 @@ mod tests {
             ),
             Some("https://imge.kugou.com/stdmusic/800/20230920/cover.jpg".to_owned())
         );
+    }
+
+    #[test]
+    fn uses_high_resolution_netease_thumbnails() {
+        let url = image_url(
+            "https://p1.music.126.net/example/cover.jpg?param=120y120",
+            ImageVariant::Thumbnail,
+        )
+        .expect("valid NetEase cover URL");
+        assert_eq!(url.query(), Some("param=640y640"));
     }
 }

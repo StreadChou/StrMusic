@@ -39,12 +39,6 @@ fn main() {
         "resolve_next_music_url",
         "confirm_music_url_playback",
         "cancel_music_url_resolution",
-        "source_runtime_bootstrap",
-        "source_runtime_start",
-        "source_runtime_inited",
-        "source_runtime_failed",
-        "source_runtime_response",
-        "source_runtime_http",
         "set_playback_sleep_inhibitor",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(commands);
