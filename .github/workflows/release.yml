@@ -177,11 +177,7 @@ jobs:
           test -f "${selected[0]}"
           cp "${selected[0]}" "release-assets/StrMusic-${{ matrix.kind }}.apk"
       - name: Upload Android package
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          files: release-assets/StrMusic-${{ matrix.kind }}.apk
-          draft: false
-          prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
+        run: gh release upload "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}" \
+          "release-assets/StrMusic-${{ matrix.kind }}.apk" --clobber
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
