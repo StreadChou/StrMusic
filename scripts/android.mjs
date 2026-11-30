@@ -164,8 +164,9 @@ if (!existsSync(sysroot)) {
 
 const env = { ...process.env };
 for (const [target, clangTarget] of Object.entries(targetClang)) {
-  env[`BINDGEN_EXTRA_CLANG_ARGS_${target}`] =
-    `--target=${clangTarget} --sysroot=${sysroot}`;
+  const clangArgs = `--target=${clangTarget} --sysroot=${sysroot}`;
+  env[`BINDGEN_EXTRA_CLANG_ARGS_${target}`] = clangArgs;
+  env[`BINDGEN_EXTRA_CLANG_ARGS_${target.replaceAll("-", "_")}`] = clangArgs;
 }
 
 const preexistingRootPackages = new Set(rootAndroidPackages());
