@@ -1,7 +1,7 @@
 {
   "name": "strmusic",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "A local-first music player for desktop and mobile, built with Tauri v2, Vue and Quasar.",
   "license": "Apache-2.0",
   "type": "module",

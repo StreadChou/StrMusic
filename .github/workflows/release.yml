@@ -1,0 +1,179 @@
+name: Build and release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build (for example v0.0.1-test)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10"
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: Windows arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+          - name: macOS arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+          - name: macOS x86_64
+            os: macos-13
+            target: x86_64-apple-darwin
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install Linux bundle dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf rpm
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build and upload desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        with:
+          tagName: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          releaseName: StrMusic ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          releaseBody: |
+            Cross-platform StrMusic build.
+
+            Linux downloads target x86_64 and include AppImage and Debian packages.
+          releaseDraft: false
+          prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
+          args: --target ${{ matrix.target }}
+
+  android:
+    name: Android ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: arm64-v8a
+            target: aarch64
+            split: true
+          - kind: universal
+            target: aarch64 armv7 i686 x86_64
+            split: false
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and NDK
+        run: sdkmanager "platforms;android-37" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Install Rust targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Android signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd src-tauri/gen/android/app
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.keystore
+          else
+            echo "ANDROID_KEYSTORE_BASE64 is not configured; generating an ephemeral test key."
+            keytool -genkeypair -v -keystore release.keystore -storepass changeit -keypass changeit \
+              -alias strmusic-test -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=StrMusic Test,O=StrMusic,C=US"
+            ANDROID_KEYSTORE_PASSWORD=changeit
+            ANDROID_KEY_ALIAS=strmusic-test
+            ANDROID_KEY_PASSWORD=changeit
+          fi
+          cat > keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+      - name: Build Android package
+        run: |
+          set -euo pipefail
+          args=(--ci --target ${{ matrix.target }} --apk)
+          if [ "${{ matrix.split }}" = "true" ]; then args+=(--split-per-abi); fi
+          pnpm android:build "${args[@]}"
+      - name: Select Android artifact
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          shopt -s nullglob
+          files=(artifacts/android/*.apk artifacts/android/*.aab)
+          if [ "${{ matrix.kind }}" = "arm64-v8a" ]; then
+            selected=(artifacts/android/*arm64*.apk artifacts/android/*arm64*.aab)
+            if [ "${#selected[@]}" -eq 0 ]; then selected=("${files[0]}"); fi
+          else
+            selected=(artifacts/android/*universal*.apk artifacts/android/*universal*.aab)
+            if [ "${#selected[@]}" -eq 0 ]; then selected=("${files[0]}"); fi
+          fi
+          test -f "${selected[0]}"
+          cp "${selected[0]}" "release-assets/StrMusic-${{ matrix.kind }}.apk"
+      - name: Upload Android package
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          files: release-assets/StrMusic-${{ matrix.kind }}.apk
+          draft: false
+          prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.0-e83e5a?style=for-the-badge">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.0.1-e83e5a?style=for-the-badge">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-2f81f7?style=for-the-badge"></a>
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white">
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3-42B883?style=for-the-badge&logo=vuedotjs&logoColor=white">
@@ -134,6 +134,12 @@ pnpm android:build --debug --target aarch64 --apk
 ```
 
 Android 构建产物会收集到 `artifacts/android/`，该目录不会提交到版本库。
+
+### 发布与安装包
+
+推送 `v*` 标签会触发 GitHub Actions 发布流程。桌面端提供 Windows x86_64/ARM64、macOS Intel/Apple Silicon，以及 Linux x86_64 的 AppImage、Debian 和 RPM 包；Android 提供 ARM64-v8a APK 和包含 ARM64、ARMv7、x86、x86_64 的通用 APK。Linux 的 AppImage 适合大多数发行版，Debian 包适合 Ubuntu/Debian 系统，RPM 包适合 Fedora/RHEL 系统。
+
+正式发布前，请在仓库 Secrets 配置 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`、Apple Developer 签名变量、Windows 代码签名变量，以及 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置 Android 密钥时，测试流程会自动生成临时签名密钥（不可用于后续升级安装）。
 
 ## 项目结构
 

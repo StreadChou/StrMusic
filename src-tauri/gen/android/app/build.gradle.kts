@@ -14,6 +14,13 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val signingProperties = Properties().apply {
+    val propFile = file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "com.stread.strmusic"
@@ -43,6 +50,14 @@ android {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             optimization {
                enable = true
+            }
+            if (signingProperties.containsKey("storeFile")) {
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = file(signingProperties.getProperty("storeFile"))
+                    storePassword = signingProperties.getProperty("storePassword")
+                    keyAlias = signingProperties.getProperty("keyAlias")
+                    keyPassword = signingProperties.getProperty("keyPassword")
+                }
             }
             proguardFiles(
                 *fileTree(".") {
