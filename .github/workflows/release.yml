@@ -84,6 +84,7 @@ jobs:
             Linux downloads target x86_64 and include AppImage and Debian packages.
           releaseDraft: false
           prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
+          retryAttempts: 3
           args: --target ${{ matrix.target }}
 
   android:
@@ -119,6 +120,8 @@ jobs:
           java-version: "17"
       - name: Install Android SDK and NDK
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/bin:$ANDROID_HOME/platform-tools:$PATH"
+          command -v sdkmanager
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "platforms;android-37" "build-tools;35.0.0" "ndk;27.2.12479018"
       - name: Install Rust targets
