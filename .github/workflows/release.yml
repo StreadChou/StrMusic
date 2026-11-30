@@ -85,7 +85,7 @@ jobs:
           releaseDraft: false
           prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
           retryAttempts: 3
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') && '--no-sign' || '' }}
 
   android:
     name: Android ${{ matrix.kind }}
