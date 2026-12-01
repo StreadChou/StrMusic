@@ -7,20 +7,112 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build (for example v0.0.1-test)"
+        description: "Existing tag to rebuild and publish (for example v0.0.2)"
         required: true
         type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
 env:
   NODE_VERSION: "22"
   PNPM_VERSION: "10"
 
 jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Validate tag and sync version
+        id: meta
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${TAG_INPUT:-${GITHUB_REF_NAME}}"
+          tag="${tag#refs/tags/}"
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag must look like v1.2.3 or v1.2.3-beta.1: ${tag}" >&2
+            exit 1
+          fi
+          git fetch --force --tags origin
+          if ! git rev-parse -q --verify "refs/tags/${tag}^{commit}" >/dev/null; then
+            echo "Tag ${tag} does not exist on origin." >&2
+            exit 1
+          fi
+          tag_commit="$(git rev-parse "refs/tags/${tag}^{commit}")"
+          if [ "$(git rev-parse HEAD)" != "$tag_commit" ]; then
+            echo "Checked out commit does not match tag ${tag}." >&2
+            exit 1
+          fi
+          version="$(node scripts/release-version.mjs "$tag")"
+          prerelease=false
+          if [[ "$tag" == *-* ]]; then prerelease=true; fi
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+            echo "prerelease=${prerelease}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Create or reuse draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          releases="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+          release_id="$(jq -r --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0].id // empty' <<< "$releases")"
+          if [ -n "$release_id" ]; then
+            draft="$(jq -r --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0].draft' <<< "$releases")"
+            echo "Reusing existing release ${TAG} (id=${release_id}, draft=${draft})."
+            if [ "$draft" = "true" ]; then
+              asset_ids="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?per_page=100" --jq '[.[][] | .id] | .[]')"
+              while IFS= read -r asset_id; do
+                if [ -n "$asset_id" ]; then
+                  gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" >/dev/null
+                fi
+              done <<< "$asset_ids"
+              echo "Cleared stale assets from draft release ${TAG}."
+            else
+              echo "Warning: release ${TAG} is already published; this rebuild will replace its assets in place." >&2
+            fi
+          else
+            release_id="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" \
+              -f name="StrMusic ${TAG}" \
+              -f body="$(cat .github/release-notes.md)" \
+              -F draft=true \
+              -F prerelease="$PRERELEASE" \
+              --jq .id)"
+            echo "Created draft release ${TAG} (id=${release_id})."
+          fi
+          if [ -z "$release_id" ]; then
+            echo "Failed to resolve release id for ${TAG}." >&2
+            exit 1
+          fi
+          echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
+
   desktop:
     name: ${{ matrix.name }}
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -42,8 +134,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout release tag
+        uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
@@ -61,35 +155,22 @@ jobs:
         run: rustup target add ${{ matrix.target }}
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
+      - name: Align app version with release tag
+        run: node scripts/release-version.mjs "${{ needs.prepare.outputs.tag }}"
       - name: Build and upload desktop bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         with:
-          tagName: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          releaseName: StrMusic ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          releaseBody: |
-            Cross-platform StrMusic build.
-
-            Linux downloads target x86_64 and include AppImage and Debian packages.
-          releaseDraft: false
-          prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name, '-test') }}
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           retryAttempts: 3
-          # Direct-download builds do not require Apple or Windows developer certificates.
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
           args: --target ${{ matrix.target }} --no-sign
 
   android:
     name: Android ${{ matrix.kind }}
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -105,8 +186,10 @@ jobs:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout release tag
+        uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
@@ -130,6 +213,8 @@ jobs:
         run: rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
+      - name: Align app version with release tag
+        run: node scripts/release-version.mjs "${{ needs.prepare.outputs.tag }}"
       - name: Prepare Android signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -178,6 +263,73 @@ jobs:
           test -f "${selected[0]}"
           cp "${selected[0]}" "release-assets/StrMusic-${{ matrix.kind }}.apk"
       - name: Upload Android package
-        run: gh release upload "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}" "release-assets/StrMusic-${{ matrix.kind }}.apk" --clobber
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ needs.prepare.outputs.tag }}" \
+            "release-assets/StrMusic-${{ matrix.kind }}.apk" \
+            --clobber \
+            --repo "$GITHUB_REPOSITORY"
+
+  verify:
+    name: Verify release assets
+    needs: [prepare, desktop, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify uploaded assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.assets[].name')"
+          echo "$assets"
+          empty_assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.assets[] | select(.size == 0) | .name')"
+          if [ -n "$empty_assets" ]; then
+            echo "Release contains empty assets: ${empty_assets}" >&2
+            exit 1
+          fi
+          check_minimum() {
+            local label="$1"
+            local pattern="$2"
+            local minimum="$3"
+            local count
+            count="$(grep -Eic -- "$pattern" <<< "$assets" || true)"
+            if [ "$count" -lt "$minimum" ]; then
+              echo "Expected at least ${minimum} ${label} asset(s), found ${count}." >&2
+              exit 1
+            fi
+          }
+          check_minimum "macOS DMG" '\.dmg$' 2
+          check_minimum "Windows MSI" '\.msi$' 2
+          check_minimum "Windows NSIS" '-setup\.exe$' 2
+          check_minimum "Linux AppImage" '\.AppImage$' 1
+          check_minimum "Linux Debian" '\.deb$' 1
+          check_minimum "Linux RPM" '\.rpm$' 1
+          check_minimum "Android APK" '\.apk$' 2
+          {
+            echo "### Release assets"
+            echo '```'
+            echo "$assets"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish release
+    needs: [prepare, verify]
+    runs-on: ubuntu-24.04
+    if: ${{ needs.verify.result == 'success' }}
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          published_url="$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -F prerelease="$PRERELEASE" \
+            --jq .html_url)"
+          echo "Published ${TAG}: ${published_url}"

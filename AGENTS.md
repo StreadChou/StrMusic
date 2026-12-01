@@ -40,6 +40,9 @@ src-tauri/tauri.mobile-preview.conf.json  桌面小窗预览手机尺寸界面�
 src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
 public/                  静态资源与 favicon
+scripts/                 Android 构建包装与发布版本同步脚本
+.github/workflows/       GitHub Actions 打包与发布流程
+.github/release-notes.md Release 正文模板
 artifacts/android/       Android 构建产物（已忽略，不提交）
 ```
 
@@ -84,9 +87,15 @@ pnpm android:build --debug --target aarch64 --apk
 # Rust 格式与静态检查
 cargo fmt --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+# 发布：推送版本标签后由 GitHub Actions 自动打包、创建 draft、上传资产并发布
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 当前尚未配置前端 lint 或测试脚本；新增测试工具时应同步补充脚本和本文档。提交前至少运行与改动直接相关的检查；前端改动运行 `pnpm build:web`，涉及 Tauri 完整构建时运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。
+
+发布工作流 `.github/workflows/release.yml` 以标签为唯一版本来源。`prepare` 任务会校验标签并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 同步为标签的基础版本（`v1.2.3-beta.1` 构建为 `1.2.3`，预发布状态只体现在 Release），创建或复用 draft Release；各平台按 Release ID 上传，资产校验通过后自动发布。任一平台失败时保留 draft，重跑同一标签继续。桌面端固定未签名；Android APK 仍必须签名，未配置持久 keystore 时使用一次性测试证书。
 
 ## 架构约定
 

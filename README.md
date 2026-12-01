@@ -137,11 +137,29 @@ Android 构建产物会收集到 `artifacts/android/`，该目录不会提交到
 
 ### 发布与安装包
 
-推送 `v*` 标签会触发 GitHub Actions 发布流程。桌面端提供 Windows x86_64/ARM64、macOS Intel/Apple Silicon，以及 Linux x86_64 的 AppImage、Debian 和 RPM 包；Android 提供 ARM64-v8a APK 和包含 ARM64、ARMv7、x86、x86_64 的通用 APK。Linux 的 AppImage 适合大多数发行版，Debian 包适合 Ubuntu/Debian 系统，RPM 包适合 Fedora/RHEL 系统。
+发布以 Git 标签为唯一版本来源。推送形如 `v0.1.0` 或 `v0.1.0-beta.1` 的标签后，GitHub Actions 会：
 
-本项目的 GitHub Actions 默认生成可直接下载和安装的未签名桌面包，不需要 Apple Developer 账号、Windows 代码签名证书或任何付费服务。macOS 可能在首次打开时提示「无法验证开发者」，用户可在系统设置中允许打开；Windows 可能显示 SmartScreen 提示，用户可选择保留并运行。Linux 包不需要开发者账号，Android APK 使用仓库内生成的测试密钥即可直接侧载。
+1. 检出该标签，并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 的版本同步为标签的基础版本（例如 `v0.1.0-beta.1` 构建为 `0.1.0`，预发布状态由 GitHub Release 标记）；
+2. 创建 draft Release；
+3. 并行构建桌面端和 Android 安装包并上传到该 Release；
+4. 校验所有平台资产齐全后，自动把 draft Release 发布；任一平台失败时 Release 会保持 draft，修复后重跑同一标签即可继续。
 
-如需系统信任标识，再自行配置 Apple Developer、Windows 代码签名证书；如需 Tauri 自动更新，可免费生成 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，这两项不是开发者账号，也不是付费证书。正式 Android 发布时建议配置并长期保留 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，这样后续版本可以覆盖安装升级；测试流程未配置时会生成临时密钥。
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+也可以在 Actions 页面手动运行 `Build and release`，填写一个已存在但尚未完成的 draft 标签继续发布。已发布标签的重跑会原地替换资产；如果需要完整的原子重建，请使用新标签。
+
+标签需要指向包含当前发布工作流和 `scripts/release-version.mjs` 的提交；历史 tag 不包含这些文件时请重新打 tag。
+
+桌面端提供 Windows x86_64/ARM64、macOS Intel/Apple Silicon，以及 Linux x86_64 的 AppImage、Debian 和 RPM 包；Android 提供 ARM64-v8a APK 和包含 ARM64、ARMv7、x86、x86_64 的通用 APK。Linux 的 AppImage 适合大多数发行版，Debian 包适合 Ubuntu/Debian 系统，RPM 包适合 Fedora/RHEL 系统。
+
+桌面安装包固定按未签名方式构建，不需要 Apple Developer 账号或 Windows 代码签名证书。macOS 可能在首次打开时提示「无法验证开发者」，用户可在系统设置中允许打开；Windows 可能显示 SmartScreen 提示，用户可选择保留并运行。
+
+发布流程不要求配置任何 Secrets。只有在需要 Android 跨版本覆盖安装时，才需要额外配置并长期保留一套 keystore。
+
+Android APK 必须签名才能安装。当前流程未配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 时会生成一次性测试证书；这种 APK 可以侧载，但跨版本覆盖安装需要先卸载旧版本。需要长期升级时再配置并保留同一套 keystore。当前发布不包含应用内自动更新。
 
 ## 项目结构
 
@@ -153,6 +171,9 @@ src-tauri/src/               Rust/Tauri 后端
 src-tauri/src/MusicSourceAdapter/  平台搜索、歌单和排行榜适配器
 src-tauri/src/playback/      音乐源运行时与媒体代理
 src-tauri/src/storage/       SQLite、本地歌单和设置
+scripts/                     Android 构建包装与发布版本同步脚本
+.github/workflows/           GitHub Actions 打包与发布流程
+.github/release-notes.md     Release 正文模板
 docs/screenshots/            README 预览截图
 ```
 
