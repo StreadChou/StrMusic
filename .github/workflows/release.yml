@@ -164,8 +164,7 @@ jobs:
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
           retryAttempts: 3
-          uploadUpdaterJson: false
-          uploadUpdaterSignatures: false
+          includeUpdaterJson: false
           args: --target ${{ matrix.target }} --no-sign
 
   android:
