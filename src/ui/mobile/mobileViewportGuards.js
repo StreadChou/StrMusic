@@ -23,6 +23,11 @@ export function installMobileViewportGuards() {
   function blockDoubleTap(event) {
     const touch = event.changedTouches?.[0];
     if (!touch) return;
+    // These controls disable double-tap zoom with touch-action and need consecutive taps.
+    if (event.target.closest?.("[data-rapid-taps] button")) {
+      lastTouchEnd = 0;
+      return;
+    }
     const now = Date.now();
     const closeInTime = now - lastTouchEnd <= 320;
     const closeInSpace = Math.hypot(touch.clientX - lastTouchX, touch.clientY - lastTouchY) < 28;

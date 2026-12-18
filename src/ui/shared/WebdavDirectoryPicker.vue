@@ -2,10 +2,12 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { browseWebdavDirectory, sync, webdavLocation } from "../../logic/syncStore";
 
-const props = defineProps({ initial: { type: Object, required: true }, connection: { type: Object, required: true } });
+const props = defineProps({ initial: { type: Object, required: true }, connection: { type: Object, required: true }, compact: Boolean });
 const emit = defineEmits(["close"]);
 const current = ref(props.initial);
 const creating = ref(false);
+const title = computed(() => creating.value ? "新建文件夹" : "选择同步目录");
+defineExpose({ goBack: cancel, title });
 const name = ref("");
 const back = ref(null);
 const input = ref(null);
@@ -60,8 +62,8 @@ function choose() {
 <template>
   <form class="sync-card" @submit.prevent="choose" @keydown.esc.stop.prevent="cancel">
     <fieldset class="picker" :disabled="sync.busy">
-      <div class="split">
-        <strong>{{ creating ? '新建文件夹' : '选择同步目录' }}</strong>
+      <div v-if="!compact" class="split">
+        <strong>{{ title }}</strong>
         <button type="button" ref="back" class="form-back" @click="cancel"><span aria-hidden="true">‹</span>返回</button>
       </div>
       <div class="path" aria-live="polite">
@@ -72,7 +74,7 @@ function choose() {
         <label>文件夹名称<input ref="input" v-model="name" maxlength="120" required autocomplete="off" autocapitalize="off" /></label>
         <p v-if="invalid" role="alert" class="error">请输入单个文件夹名称，避开斜杠、反斜杠和单独的 . 或 ..。</p>
         <p v-else-if="duplicate">已有同名文件夹。可进入该目录，或改用其他名称。</p>
-        <p v-else>点击「验证并保存」时，StrMusic 会创建这个文件夹。首次同步时，存档将直接写入其中。</p>
+        <p v-else>点击「保存」时，StrMusic 会创建这个文件夹。首次同步时，存档将直接写入其中。</p>
         <div class="actions">
           <button type="button" @click="cancel">取消</button>
           <button v-if="duplicate" type="button" class="accent" @click="navigate(target)">进入已有目录</button>

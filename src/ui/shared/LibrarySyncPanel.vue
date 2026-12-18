@@ -2,12 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import WebdavDirectoryPicker from "./WebdavDirectoryPicker.vue";
 import SyncConfigTransfer from "./SyncConfigTransfer.vue";
+import SettingsIcon from "./settings/SettingsIcon.vue";
 import {
   browseWebdavDirectory, closeHistory, configure, confirmSync, newSyncForm, openSyncGuide,
   providers, restoreBackup, runSync, sync, webdavLocation,
 } from "../../logic/syncStore";
 
 const props = defineProps({ compact: Boolean });
+const emit = defineEmits(["step"]);
+const subpage = ref(null);
 const adding = ref(false);
 const transfer = ref(null);
 const form = ref(null);
@@ -27,6 +30,32 @@ const confirm = ref(null);
 const review = computed(() => sync.review);
 const showTools = computed(() => !review.value && !form.value && !sync.history && !confirm.value && !transfer.value);
 const selectedName = computed(() => sync.sources.find(source => source.id === (review.value?.id || sync.history?.id))?.config.label);
+const stepTitle = computed(() => {
+  if (review.value) return review.value.restore ? "恢复云端版本" : "确认同步";
+  if (sync.history) return "云端历史";
+  if (confirm.value) return confirm.value.action === "restore" ? "恢复本地备份" : "移除同步源";
+  if (transfer.value || directory.value) return subpage.value?.title;
+  if (form.value) return form.value.action === "add" ? `添加 ${provider.value.name}` : "更新授权";
+  if (adding.value) return "添加同步源";
+  return "";
+});
+watch(stepTitle, () => emit("step"), { flush: "post" });
+watch(() => sync.error, error => {
+  if (error) emit("step");
+}, { flush: "post" });
+
+function goBack() {
+  if (sync.busy || review.value) return false;
+  if (sync.history) closeHistory();
+  else if (confirm.value) confirm.value = null;
+  else if (subpage.value) subpage.value.goBack();
+  else if (form.value) void leaveForm(true);
+  else if (adding.value) adding.value = false;
+  else return false;
+  return true;
+}
+
+defineExpose({ stepTitle, goBack });
 onBeforeUnmount(() => {
   closeHistory();
   sync.transferring = false;
@@ -92,13 +121,12 @@ async function finishDirectory(selection) {
 async function save() {
   if (sync.busy) return;
   if (needsDirectory.value) return chooseDirectory();
-  const { action, id, config, credentials, password, createFolder } = form.value;
-  const request = { action, password };
+  const { action, id, config, credentials, createFolder } = form.value;
+  const request = { action, credentials: { ...credentials } };
   if (action === "add") {
     request.config = { ...config };
     if (addingWebdav.value) request.createFolder = createFolder;
   } else request.id = id;
-  if (action !== "unlock") request.credentials = { ...credentials };
   if (await configure(request)) {
     sync.configuring = false;
     form.value = null;
@@ -120,22 +148,10 @@ async function applyConfirmation() {
 </script>
 
 <template>
-  <section class="sync-panel" :class="{ compact }" aria-label="数据同步" :aria-busy="sync.busy">
-    <header class="sync-head">
-      <div>
-        <strong>数据同步</strong>
-        <p>同步喜欢的歌曲、自建歌单、收藏和自定义封面。</p>
-        <button type="button" class="guide" @click="openSyncGuide">配置指南 ↗ GitHub</button>
-      </div>
-      <div v-if="showTools" class="actions sync-tools">
-        <template v-if="!adding">
-          <button type="button" :disabled="sync.busy || !sync.available" @click="setTransfer('import')">导入配置</button>
-          <button type="button" :disabled="sync.busy || !sync.available || !sync.sources.length" @click="setTransfer('export')">导出配置</button>
-        </template>
-        <button type="button" class="accent" :disabled="sync.busy" @click="adding = !adding">
-          {{ adding ? "取消" : "添加同步源" }}
-        </button>
-      </div>
+  <section class="sync-panel" :class="{ compact }" aria-label="数据同步" :aria-busy="sync.busy" @keydown.esc="goBack">
+    <header v-if="showTools && !adding" class="sync-head">
+      <h2 class="pref-heading">同步源</h2>
+      <button type="button" class="guide" @click="openSyncGuide">配置指南 <SettingsIcon name="external" /></button>
     </header>
     <p v-if="!sync.available" class="notice">浏览器仅供预览，请在 StrMusic 应用内连接同步源。</p>
     <p v-if="sync.busy || sync.message" class="notice" role="status">{{ sync.busy ? "正在处理，请稍候…" : sync.message }}</p>
@@ -168,7 +184,7 @@ async function applyConfirmation() {
       </div>
     </fieldset>
     <fieldset v-else-if="sync.history" class="sync-card" :disabled="sync.busy">
-      <div class="split"><strong>{{ selectedName }} · 云端历史</strong><button @click="closeHistory">返回</button></div>
+      <div class="split"><strong>{{ selectedName }} · 云端历史</strong><button v-if="!compact" @click="closeHistory">返回</button></div>
       <p v-if="sync.history.skipped" class="notice error">已跳过 {{ sync.history.skipped }} 条损坏的版本记录。</p>
       <p v-if="!sync.history.revisions.length">当前没有可恢复的云端版本。</p>
       <div v-for="entry in sync.history.revisions" :key="entry.id" class="split entry">
@@ -182,16 +198,17 @@ async function applyConfirmation() {
       <p v-else>将删除本机的连接配置、凭据和同步基准。云端存档仍保留。</p>
       <div class="actions"><button @click="confirm = null">取消</button><button class="accent" @click="applyConfirmation">确认</button></div>
     </fieldset>
-    <SyncConfigTransfer v-else-if="transfer" :mode="transfer" :compact="compact" @close="setTransfer(null)" />
-    <WebdavDirectoryPicker v-else-if="directory" :initial="directory" :connection="form" @close="finishDirectory" />
+    <SyncConfigTransfer v-else-if="transfer" ref="subpage" :mode="transfer" :compact="compact" @close="setTransfer(null)" />
+    <WebdavDirectoryPicker v-else-if="directory" ref="subpage" :compact="compact" :initial="directory" :connection="form" @close="finishDirectory" />
     <form v-else-if="form" @submit.prevent="save" @keydown.esc.stop.prevent="leaveForm(true)">
       <fieldset class="sync-card" :disabled="sync.busy">
-        <div class="split">
-          <strong>{{ { add: '添加', unlock: '解锁', renew: '更新授权' }[form.action] }} · {{ form.action === 'add' ? provider.name : form.config.label }}</strong>
+        <div v-if="!compact" class="split">
+          <strong>{{ form.action === 'add' ? `添加 · ${provider.name}` : `更新授权 · ${form.config.label}` }}</strong>
           <button ref="backButton" type="button" class="form-back" @click="leaveForm(true)">
             <span aria-hidden="true">‹</span>{{ form.action === 'add' ? '返回选择' : '返回' }}
           </button>
         </div>
+        <strong v-else-if="form.action !== 'add'">{{ form.config.label }}</strong>
         <template v-if="form.action === 'add'">
           <div class="versions">
             <label>同步源名称<input v-model.trim="form.config.label" required maxlength="40" /></label>
@@ -211,54 +228,79 @@ async function applyConfirmation() {
           </template>
           <label>{{ provider.account }}<input v-model.trim="form.config.account" required maxlength="256" autocomplete="off" autocapitalize="off" /></label>
         </template>
-        <template v-if="form.action !== 'unlock'">
-          <label>{{ provider.secret }}<input v-model="form.credentials.secret" type="password" required autocomplete="off" /></label>
-          <div v-if="addingWebdav && !needsDirectory" class="split location">
-            <div>
-              <b>{{ form.createFolder ? '保存时将新建文件夹' : '使用已有目录' }}</b>
-              <p>{{ webdavLocation(form.config) }}</p>
-            </div>
-            <button type="button" @click="chooseDirectory">更改目录</button>
+        <label>{{ provider.secret }}<input v-model="form.credentials.secret" type="password" required autocomplete="off" /></label>
+        <div v-if="addingWebdav && !needsDirectory" class="split location">
+          <div>
+            <b>{{ form.createFolder ? '保存时将新建文件夹' : '使用已有目录' }}</b>
+            <p>{{ webdavLocation(form.config) }}</p>
           </div>
-          <p>填写本机口令可加密保存凭据，下次启动时用口令解锁。留空时凭据仅在本次运行中可用。</p>
-        </template>
-        <label>本机口令{{ form.action === 'unlock' ? '' : '（选填）' }}<input v-model="form.password" :required="form.action === 'unlock'" type="password" minlength="8" placeholder="至少 8 个字符" autocomplete="off" /></label>
+          <button type="button" @click="chooseDirectory">更改目录</button>
+        </div>
+        <p>授权凭据会保存在本机。首个同步源保存后会自动同步。</p>
         <div class="actions">
           <button type="button" @click="leaveForm()">取消</button>
           <button class="accent" :disabled="!sync.available" type="submit">
-            {{ form.action === 'unlock' ? '解锁' : needsDirectory ? '连接并选择目录' : '验证并保存' }}
+            {{ needsDirectory ? '连接并选择目录' : '保存' }}
           </button>
         </div>
       </fieldset>
     </form>
     <div v-else-if="adding" class="sync-card">
-      <b>通用协议</b>
+      <div class="split">
+        <strong>选择协议</strong>
+        <button v-if="!compact" type="button" @click="goBack">返回</button>
+      </div>
       <div class="providers">
-        <button v-for="item in providers" :key="item.kind" ref="providerButtons" :data-kind="item.kind" :disabled="sync.busy" @click="edit('add', item.kind)">{{ item.name }} <span>›</span></button>
+        <button v-for="item in providers" :key="item.kind" type="button" ref="providerButtons" :data-kind="item.kind" :disabled="sync.busy" @click="edit('add', item.kind)">
+          <span>{{ item.name }}<small>{{ item.kind === 'webdav' ? 'OpenList 等 WebDAV 服务' : 'S3、OSS 等兼容存储' }}</small></span>
+          <span aria-hidden="true">›</span>
+        </button>
       </div>
     </div>
     <template v-else>
-      <fieldset v-for="source in sync.sources" :key="source.id" class="sync-card" :disabled="sync.busy">
+      <div v-if="!sync.sources.length" class="sync-card empty">
+        <SettingsIcon name="sync" />
+        <strong>在多台设备上同步音乐库</strong>
+        <p>使用 WebDAV 或 S3 同步喜欢的歌曲、歌单、收藏和自定义封面。</p>
+        <button type="button" class="accent add" :disabled="sync.busy" @click="adding = true"><SettingsIcon name="plus" />添加同步源</button>
+      </div>
+      <fieldset v-for="source in sync.sources" :key="source.id" class="sync-card source" :disabled="sync.busy">
         <div class="split">
           <div>
             <strong>{{ source.config.label }}</strong>
-            <p v-if="source.config.kind === 'webdav'">{{ webdavLocation(source.config) }}</p>
-            <p>{{ providers[source.config.kind].name }} · {{ source.config.device }} · {{ source.syncedAt ? date(source.syncedAt) : '尚未同步' }}</p>
+            <p>{{ providers[source.config.kind].name }} · {{ source.config.device }}</p>
           </div>
-          <button v-if="source.unlocked" class="accent" @click="runSync(source.id)">立即同步</button>
-          <button v-else-if="source.remembered" class="accent" @click="edit('unlock', source.config.kind, source)">解锁</button>
-          <button v-else class="accent" @click="edit('renew', source.config.kind, source)">连接</button>
+          <button v-if="source.connected" class="accent" @click="runSync(source.id)">立即同步</button>
+          <button v-else class="accent" @click="edit('renew', source.config.kind, source)">更新授权</button>
         </div>
-        <label v-if="source.syncedAt" class="line">
-          <input type="checkbox" :checked="source.automatic" @change="configure({ action: 'automatic', id: source.id, enabled: $event.target.checked })" />自动同步
-          <small>{{ source.automatic && !source.unlocked ? '连接后恢复' : '同一时间使用一个同步源' }}</small>
+        <div class="source-info">
+          <p v-if="source.config.kind === 'webdav'">{{ webdavLocation(source.config) }}</p>
+          <p v-else>{{ source.config.bucket }}/{{ source.config.folder }}</p>
+          <p>{{ source.syncedAt ? `上次同步 ${date(source.syncedAt)}` : '尚未同步' }}</p>
+        </div>
+        <p v-if="!source.connected">请补填一次{{ providers[source.config.kind].secret }}，之后会自动连接。</p>
+        <label v-else class="line automatic">
+          <span>自动同步<small>{{ source.automatic ? '启动时同步，每分钟检查一次' : '同一时间使用一个同步源' }}</small></span>
+          <input type="checkbox" role="switch" :checked="source.automatic" @change="configure({ action: 'automatic', id: source.id, enabled: $event.target.checked })" />
         </label>
         <div class="actions">
-          <button v-if="source.unlocked" @click="runSync(source.id, { history: true })">云端历史</button>
-          <button v-if="source.unlocked || source.remembered" @click="edit('renew', source.config.kind, source)">更新授权</button>
-          <button @click="confirm = { action: 'remove', id: source.id, label: source.config.label }">移除</button>
+          <button v-if="source.connected" @click="runSync(source.id, { history: true })">云端历史</button>
+          <button v-if="source.connected" @click="edit('renew', source.config.kind, source)">更新授权</button>
+          <button class="remove" @click="confirm = { action: 'remove', id: source.id, label: source.config.label }">移除</button>
         </div>
       </fieldset>
+      <button v-if="sync.sources.length" type="button" class="add" :disabled="sync.busy" @click="adding = true"><SettingsIcon name="plus" />添加同步源</button>
+      <div class="config-tools">
+        <h2 class="pref-heading">迁移配置</h2>
+        <div class="pref-group">
+          <button type="button" class="pref-row" :disabled="sync.busy || !sync.available" @click="setTransfer('import')">
+            <span>导入配置<small>{{ sync.canScanQr ? '扫描二维码或选择配置文件' : '选择配置文件' }}</small></span><span aria-hidden="true">›</span>
+          </button>
+          <button v-if="sync.sources.length" type="button" class="pref-row" :disabled="sync.busy || !sync.available" @click="setTransfer('export')">
+            <span>导出配置<small>生成二维码或保存配置文件</small></span><span aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
       <details v-if="sync.backups.length" class="sync-card">
         <summary>本地恢复记录（{{ sync.backups.length }}）</summary>
         <div v-for="entry in sync.backups" :key="entry.id" class="split entry">
@@ -271,44 +313,115 @@ async function applyConfirmation() {
 </template>
 
 <style scoped>
-.sync-panel { --accent: var(--red, #fa3b55); display: grid; gap: 14px; max-width: 780px; color: #f8f7f6; font-size: 13px; overflow-wrap: anywhere; }
-.sync-panel > *, .sync-panel :deep(.split > *), .sync-head > * { min-width: 0; }
-.sync-head, .sync-panel :deep(.split), .sync-panel :deep(.actions), .sync-panel :deep(.line) { display: flex; align-items: center; gap: 10px; }
+.sync-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.sync-panel > *, .sync-panel :deep(.split > *) { min-width: 0; }
+.sync-head, .sync-panel :deep(.split), .sync-panel :deep(.actions), .sync-panel :deep(.line) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .sync-head, .sync-panel :deep(.split) { justify-content: space-between; }
-.sync-head { padding: 10px 0; flex-wrap: wrap; }
-.sync-tools { margin-left: auto; }
-.sync-panel :deep(strong) { font-size: 15px; font-weight: 650; }
-.sync-panel :deep(p), .sync-panel :deep(small) { margin: 4px 0 0; font-size: 12px; color: #adadb8; line-height: 1.6; }
+.sync-panel .sync-head .pref-heading { margin-bottom: 0; }
+.sync-panel :deep(strong) { font-size: 16px; font-weight: 610; }
+.sync-panel :deep(p), .sync-panel :deep(small) {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--pref-detail);
+  line-height: 1.55;
+}
 .sync-panel .notice { color: #dadbe3; margin: 0; }
-.sync-panel :deep(.error) { color: #ff889a; }
-.sync-card { display: grid; min-width: 0; gap: 13px; padding: 17px; border: 1px solid rgba(255,255,255,.1); border-radius: 11px; margin: 0; background: rgba(255,255,255,.035); }
-.sync-panel :deep(button) { min-height: 34px; border: 1px solid transparent; border-radius: 7px; padding: 6px 13px; font: inherit; background: rgba(255,255,255,.07); color: inherit; cursor: pointer; flex: none; }
-.sync-panel :deep(button:hover) { border-color: rgba(255,255,255,.32); }
-.sync-panel :deep(button:disabled) { opacity: .56; cursor: default; }
-.sync-panel :deep(.accent) { background: var(--accent); color: #fff; font-weight: 600; }
-.sync-panel button.guide { padding: 0; background: transparent; border: none; color: #d5d4de; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
-.sync-panel :deep(.form-back) { display: inline-flex; align-items: center; gap: 6px; }
-.sync-panel :deep(.form-back span) { font-size: 19px; line-height: 1; }
-.location { background: rgba(255,255,255,.04); border-radius: 8px; padding: 12px; }
-.versions, .providers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.providers { margin-top: 8px; }
-.providers button { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
-.providers span { color: #aba9b4; font-size: 19px; }
-.sync-panel :deep(.actions) { flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
-.sync-card :deep(label:not(.line)) { display: grid; min-width: 0; gap: 5px; color: #cfcfd7; }
-.sync-card :deep(input:not([type=radio],[type=checkbox])) { min-width: 0; width: 100%; color: white; background: rgba(0,0,0,.24); height: 38px; padding: 0 10px; border: 1px solid rgba(255,255,255,.15); border-radius: 7px; user-select: text; }
-.sync-card :deep(input:focus-visible) { outline: 1px solid var(--accent); }
-.sync-card :deep(input) { accent-color: var(--accent); }
-.sync-card :deep(.line) { cursor: pointer; min-height: 28px; }
-.sync-card :deep(small) { margin: 0; }
+.sync-panel :deep(.error), .sync-card button.remove { color: #ff96a5; user-select: text; }
+.sync-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 16px;
+  padding: var(--pref-gutter);
+  border: 1px solid var(--pref-line);
+  border-radius: var(--pref-radius);
+  margin: 0;
+  background: var(--pref-panel);
+}
+.sync-panel :deep(button:not(.pref-row)) {
+  min-height: 38px;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 7px 14px;
+  font: inherit;
+  background-color: var(--pref-fill);
+}
+.sync-panel :deep(button:hover:enabled) { border-color: #ffffff35; }
+.sync-panel :deep(button:disabled) { opacity: .52; cursor: default; }
+.sync-panel :deep(button.accent) { background: var(--red); color: white; font-weight: 550; }
+.sync-panel button.guide {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 5px;
+  background: transparent;
+  color: var(--pref-detail);
+  font-size: 13px;
+}
+.guide svg { width: 15px; }
+.sync-panel :deep(.form-back), .sync-panel .add { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.sync-panel :deep(.form-back span) { font-size: 20px; line-height: 1; }
+.location { background: var(--pref-fill); border-radius: 10px; padding: 12px; }
+.versions, .providers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.providers button { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+.providers button span:last-child, .config-tools button span:last-child { color: var(--pref-detail); font-size: 22px; }
+.sync-panel :deep(.actions) { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.sync-card :deep(label:not(.line)) { display: grid; min-width: 0; gap: 6px; color: #d8d8e1; }
+.sync-card :deep(input:not([type=radio],[type=checkbox])) {
+  min-width: 0;
+  width: 100%;
+  color: white;
+  background: #0a0b105c;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid #ffffff26;
+  border-radius: 10px;
+  user-select: text;
+}
+.sync-card :deep(input:focus-visible) { outline: 1px solid var(--pref-accent); }
+.sync-card :deep(input) { accent-color: var(--pref-accent); }
+.sync-card :deep(.line) { cursor: pointer; min-height: 36px; }
 .sync-card summary { cursor: pointer; }
-.conflict, .entry { padding-top: 12px; border-top: 1px solid rgba(255,255,255,.09); }
-.compact .versions { grid-template-columns: 1fr; }
-.compact .sync-card { padding: 13px; }
-.compact :deep(button), .compact :deep(.line) { min-height: 42px; }
-.compact .sync-head { padding: 0; }
-.compact .sync-tools { width: 100%; margin: 0; }
-.compact .sync-tools button { flex: 1 0 auto; padding-inline: 8px; }
-.compact small { flex: 1; font-size: 10px; }
-.compact .actions button { padding-inline: 9px; }
+.sync-card.empty { place-items: center; text-align: center; padding-block: 30px; gap: 10px; }
+.empty > svg { width: 40px; height: 40px; margin-bottom: 5px; color: #ff8da1; }
+.empty p { max-width: 360px; margin: 0; }
+.empty .add { margin-top: 10px; }
+.source-info { user-select: text; }
+.source-info p:first-child { margin-top: 0; }
+.source-info p:last-child { font-variant-numeric: tabular-nums; }
+.config-tools { margin-top: 8px; }
+.automatic { justify-content: space-between; }
+.automatic input {
+  appearance: none;
+  flex: none;
+  width: 42px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 20px;
+  background: #454651;
+  cursor: pointer;
+}
+.automatic input::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: white; }
+.automatic input:checked { background: var(--pref-accent); }
+.automatic input:checked::before { transform: translateX(18px); }
+.conflict, .entry, .automatic { padding-top: 14px; border-top: 1px solid var(--pref-line); }
+.compact .versions, .compact .providers { grid-template-columns: 1fr; }
+.compact :deep(button:not(.pref-row)), .compact :deep(.line) { min-height: 44px; }
+.compact :deep(input:not([type=radio],[type=checkbox])) { height: 46px; font-size: 16px; }
+.compact :deep(.actions button) { flex: 1 0 auto; padding-inline: 10px; }
+.compact .providers button { padding-block: 14px; }
+.compact .sync-head { margin-block: -6px; }
+.compact .empty .add { width: 100%; }
+.compact .actions button, .compact .split button { font-size: 14px; }
 </style>

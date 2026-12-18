@@ -9,13 +9,14 @@ const back = ref(null);
 const preview = shallowRef(null);
 const qrButton = ref(null);
 const device = ref(props.compact ? "我的手机" : "我的电脑");
-const localPassword = ref("");
-const available = sync.sources.filter(source => source.unlocked);
+const available = sync.sources.filter(source => source.connected);
 const selected = ref(available.length === 1 ? [available[0].id] : []);
 const ready = computed(() => {
   if (exporting.value) return selected.value.length > 0 && selected.value.length <= 32;
-  return device.value && (!localPassword.value || Array.from(localPassword.value).length >= 8);
+  return Boolean(device.value);
 });
+const title = computed(() => preview.value ? "二维码导出" : exporting.value ? "导出配置" : "导入配置");
+defineExpose({ goBack: close, title });
 
 function focusBack() {
   back.value?.focus({ preventScroll: true });
@@ -53,7 +54,7 @@ async function submit(scan = false) {
   if (!ready.value || sync.busy) return;
   const complete = exporting.value
     ? await exportSyncConfig(selected.value)
-    : await importSyncConfig({ device: device.value, localPassword: localPassword.value }, scan);
+    : await importSyncConfig({ device: device.value }, scan);
   if (complete) emit("close");
 }
 </script>
@@ -61,8 +62,8 @@ async function submit(scan = false) {
 <template>
   <form class="sync-card transfer" @submit.prevent="submit()" @keydown.esc.stop.prevent="close">
     <fieldset :disabled="sync.busy">
-      <div class="split">
-        <strong>{{ preview ? "二维码导出" : exporting ? "导出配置" : "导入配置" }}</strong>
+      <div v-if="!compact" class="split">
+        <strong>{{ title }}</strong>
         <button ref="back" type="button" class="form-back" @click="close"><span aria-hidden="true">‹</span>返回</button>
       </div>
       <template v-if="preview">
@@ -77,28 +78,27 @@ async function submit(scan = false) {
         <div v-else role="status" class="export-warning">配置内容过长，无法生成二维码。请使用文件导出，或返回减少所选同步源。</div>
       </template>
       <template v-else-if="exporting">
-        <p>选择要导出的同步源。本机口令和音乐库数据留在原设备。</p>
+        <p>选择要导出的同步源。音乐库数据留在原设备。</p>
         <div class="source-options" role="group" aria-label="选择要导出的同步源">
-          <label v-for="source in sync.sources" :key="source.id" class="line" :class="{ locked: !source.unlocked }">
-            <input v-model="selected" type="checkbox" :value="source.id" :disabled="!source.unlocked" />
+          <label v-for="source in sync.sources" :key="source.id" class="line" :class="{ unavailable: !source.connected }">
+            <input v-model="selected" type="checkbox" :value="source.id" :disabled="!source.connected" />
             <span>{{ source.config.label }}</span>
-            <small>{{ source.unlocked ? providers[source.config.kind].name : source.remembered ? '请先解锁' : '请先连接' }}</small>
+            <small>{{ source.connected ? providers[source.config.kind].name : '请先更新授权' }}</small>
           </label>
         </div>
-        <p v-if="!available.length">请先返回并解锁或连接要导出的同步源。</p>
+        <p v-if="!available.length">请先返回并更新同步源授权。</p>
         <p v-else-if="selected.length > 32" class="error">每次最多导出 32 个同步源。</p>
         <div v-if="available.length" class="export-warning" role="note">
           文件和二维码中包含 WebDAV 应用密码或 S3 密钥等明文敏感信息。<b>请勿随意分享或发送。</b>
         </div>
       </template>
       <template v-else>
-        <p>{{ sync.canScanQr ? '扫描原设备上的配置二维码或选择 JSON 文件即可导入。' : '选择原设备导出的 JSON 文件即可导入。' }}重复配置会跳过，新同步源需手动完成首次同步。</p>
+        <p>{{ sync.canScanQr ? '扫描原设备上的配置二维码或选择 JSON 文件即可导入。' : '选择原设备导出的 JSON 文件即可导入。' }}重复配置会跳过，授权凭据会保存在本机。</p>
+        <p v-if="!sync.sources.length">导入后将自动与第一个同步源同步音乐库。请只导入自己的配置。</p>
         <label>本机名称<input v-model.trim="device" maxlength="40" required /></label>
-        <label>本机口令（选填）<input v-model="localPassword" type="password" autocomplete="new-password" minlength="8" maxlength="512" placeholder="至少 8 个字符" /></label>
-        <p>填写本机口令可在这台设备上保存凭据。留空时仅在本次运行中使用。</p>
       </template>
       <div class="actions">
-        <button type="button" @click="close">{{ preview ? '返回选择' : '取消' }}</button>
+        <button v-if="!compact || preview" type="button" @click="close">{{ preview ? '返回选择' : '取消' }}</button>
         <button v-if="exporting && !preview" ref="qrButton" type="button" :disabled="!ready" @click="showQr">二维码导出</button>
         <button v-if="!exporting && sync.canScanQr" type="button" :disabled="!ready" @click="submit(true)">扫码导入</button>
         <button type="submit" class="accent" :disabled="!ready">{{ exporting ? '文件导出' : '选择文件并导入' }}</button>
@@ -116,5 +116,5 @@ async function submit(scan = false) {
 .source-options .line { min-height: 38px; padding: 4px 0; }
 .source-options span { flex: 1; min-width: 0; }
 .source-options small { text-align: right; }
-.source-options .locked { opacity: .66; cursor: default; }
+.source-options .unavailable { opacity: .66; cursor: default; }
 </style>

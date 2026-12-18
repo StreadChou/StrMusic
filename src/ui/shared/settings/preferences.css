@@ -1,0 +1,220 @@
+.preferences {
+  --pref-panel: rgba(24, 25, 33, .69);
+  --pref-line: rgba(255, 255, 255, .085);
+  --pref-fill: rgba(255, 255, 255, .065);
+  --pref-label: #f5f5f8;
+  --pref-detail: #b3b3c1;
+  --pref-accent: #ff526b;
+  --pref-radius: 16px;
+  --pref-gutter: 20px;
+  --pref-font: 14px;
+  color: var(--pref-label);
+  font-size: var(--pref-font);
+  line-height: 1.5;
+}
+
+.preferences.is-mobile {
+  --pref-panel: #17181f;
+  --pref-gutter: 16px;
+  --pref-font: 15px;
+}
+
+.preferences :is(button, input, select) {
+  font: inherit;
+  color: inherit;
+}
+
+.preferences :is(button, select, summary) {
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+
+.preferences :is(button, input, select):disabled {
+  cursor: default;
+}
+
+.preferences :focus-visible {
+  outline: 2px solid #ff879b;
+  outline-offset: -2px;
+}
+
+.preferences .pref-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+.preferences .pref-heading {
+  margin: 0 0 10px 3px;
+  color: var(--pref-label);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+.preferences.is-mobile .pref-heading {
+  margin: 0 0 8px 12px;
+  color: var(--pref-detail);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.preferences .pref-group {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--pref-line);
+  border-radius: var(--pref-radius);
+  background: var(--pref-panel);
+}
+
+.preferences .pref-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 66px;
+  padding: 14px var(--pref-gutter);
+}
+
+.preferences .pref-row + .pref-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--pref-gutter) auto;
+  height: 1px;
+  background: var(--pref-line);
+}
+
+.preferences button.pref-row {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  transition: background-color 140ms;
+}
+
+.preferences button.pref-row:first-child {
+  border-top-left-radius: var(--pref-radius);
+  border-top-right-radius: var(--pref-radius);
+}
+
+.preferences button.pref-row:last-child {
+  border-bottom-left-radius: var(--pref-radius);
+  border-bottom-right-radius: var(--pref-radius);
+}
+
+.preferences .pref-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.preferences .pref-name {
+  font-weight: 540;
+  line-height: 1.5;
+}
+
+.preferences .pref-note {
+  margin: 0;
+  color: var(--pref-detail);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.preferences .pref-group + .pref-note {
+  margin: 9px 4px 0;
+}
+
+.preferences .pref-error {
+  color: #ff96a5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.preferences .pref-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 39px;
+  padding: 8px 12px;
+  border: 1px solid var(--pref-line);
+  border-radius: 9px;
+  background: var(--pref-fill);
+  text-overflow: ellipsis;
+}
+
+.preferences.is-mobile .pref-input {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.preferences .pref-select {
+  position: relative;
+  width: min(46%, 255px);
+  flex: none;
+}
+
+.preferences .pref-select select {
+  appearance: none;
+  padding-right: 35px;
+}
+
+.preferences .pref-select svg {
+  position: absolute;
+  right: 12px;
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  color: var(--pref-detail);
+  pointer-events: none;
+}
+
+.preferences .pref-select option {
+  background: #22232b;
+}
+
+.preferences .pref-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  min-height: 38px;
+  border: 1px solid var(--pref-line);
+  border-radius: 10px;
+  background: var(--pref-fill);
+  font-weight: 530;
+}
+
+.preferences.is-mobile .pref-action {
+  min-height: 44px;
+}
+
+.preferences .pref-action.primary {
+  background: var(--red);
+  color: white;
+}
+
+.preferences :is(.pref-input,.pref-action):disabled {
+  opacity: .65;
+}
+
+@media (hover: hover) {
+  .preferences button.pref-row:enabled:hover {
+    background: rgba(255, 255, 255, .04);
+  }
+  .preferences .pref-action:enabled:hover {
+    background-color: rgba(255, 255, 255, .11);
+  }
+  .preferences .pref-action.primary:enabled:hover {
+    background-color: var(--pref-accent);
+  }
+}
+
+.preferences button.pref-row:enabled:active {
+  background: var(--pref-fill);
+}

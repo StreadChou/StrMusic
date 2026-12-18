@@ -31,6 +31,7 @@ const userLibrary = useUserLibrary();
 const nowPlayingOpen = ref(false);
 const nowPlayingQueueOpen = ref(false);
 const menuOpen = ref(false);
+const settingsPage = ref(null);
 const headerPinned = ref(false);
 const lastSearch = ref({
   query: "",
@@ -144,7 +145,11 @@ function parseRoute() {
   if (path === "/playlists") return { name: "playlists" };
   if (path === "/rankings") return { name: "rankings" };
   if (path === "/profile") return { name: "profile" };
-  if (path === "/settings") return { name: "settings" };
+  if (path === "/settings") {
+    const section = params.get("section");
+    const sections = ["quality", "playback", "lyrics", "platforms", "sync", "language", "update"];
+    return { name: "settings", section: sections.includes(section) ? section : "" };
+  }
   if (path === "/music-sources") return { name: "music-sources" };
   return { name: "home" };
 }
@@ -290,6 +295,11 @@ function closeNowPlaying() {
 }
 
 function handlePopState() {
+  if (!nowPlayingOpen.value && route.value.section === "sync" && window.location.hash === "#/settings"
+    && settingsPage.value?.backWithinSync()) {
+    window.history.pushState({ fromApp: true }, "", "#/settings?section=sync");
+    return;
+  }
   if (!isNowPlayingHistoryEntry()) nowPlayingOpen.value = false;
   syncRoute();
 }
@@ -412,7 +422,10 @@ onBeforeUnmount(() => {
         <MobileSettingsPage
           v-else-if="route.name === 'settings'"
           key="settings"
-          @back="goBack('/profile')"
+          ref="settingsPage"
+          :section="route.section"
+          @back="goBack(route.section ? '/settings' : '/profile')"
+          @open-section="navigate(`/settings?section=${$event}`)"
           @open-sources="navigate('/music-sources')"
         />
         <MobileMusicSourcesPage

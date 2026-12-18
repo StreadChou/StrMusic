@@ -1,910 +1,246 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import {
-  audioOutputSelectionSupported,
-  listAudioOutputDevices,
-} from "../../../logic/audioOutput";
-import {
-  MAX_PLATFORM_NAME_LENGTH,
-  normalizePlatformName,
-  platformDefinitions,
-} from "../../../logic/platformRegistry";
-import { usePlayerStore } from "../../../logic/playerStore";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useMusicSources } from "../../../logic/musicSourceStore";
+import { platformDefinitions } from "../../../logic/platformRegistry";
 import { DEFAULT_MEDIA_DEVICE_ID } from "../../../logic/settingsService";
-import { useSettingsStore } from "../../../logic/settingsStore";
-import MobileIcon from "../components/MobileIcon.vue";
-import MobileSubHeader from "../components/MobileSubHeader.vue";
+import { sync } from "../../../logic/syncStore";
+import { loadAppVersion, update } from "../../../logic/updateStore";
+import AppUpdatePanel from "../../shared/AppUpdatePanel.vue";
 import LibrarySyncPanel from "../../shared/LibrarySyncPanel.vue";
-import MobileSwitch from "../components/MobileSwitch.vue";
-import { showMobileToast } from "../useMobileToast";
+import AudioPreferences from "../../shared/settings/AudioPreferences.vue";
+import LyricPreferences from "../../shared/settings/LyricPreferences.vue";
+import PlatformNames from "../../shared/settings/PlatformNames.vue";
+import QualityOrder from "../../shared/settings/QualityOrder.vue";
+import SettingsIcon from "../../shared/settings/SettingsIcon.vue";
+import { languages, qualities, usePreferences } from "../../shared/settings/preferences";
+import "../../shared/settings/preferences.css";
+import MobileIcon from "../components/MobileIcon.vue";
 
-const emit = defineEmits(["back", "open-sources"]);
-const settings = useSettingsStore();
-const player = usePlayerStore();
-
-const platformDrafts = reactive({});
-const platformErrors = reactive({});
-const audioOutputs = ref([]);
-const audioOutputsLoading = ref(false);
-const audioOutputsError = ref("");
-const audioOutputSupported = !player.nativeAndroid && audioOutputSelectionSupported();
-const qualityOrder = ref([...settings.playback.qualityPriority]);
-
-const languageOptions = [
-  { value: "zh-CN", lang: "zh-CN", label: "简体中文" },
-  { value: "zh-TW", lang: "zh-TW", label: "繁體中文" },
-  { value: "en-US", lang: "en", label: "English" },
-  { value: "ko-KR", lang: "ko", label: "한국어" },
-  { value: "ja-JP", lang: "ja", label: "日本語" },
+const props = defineProps({ section: { type: String, default: "" } });
+const emit = defineEmits(["back", "open-sources", "open-section"]);
+const { settings, disabled, failure, save } = usePreferences();
+const { sources, loadMusicSources } = useMusicSources();
+const scroll = ref(null);
+const syncPanel = ref(null);
+const heading = ref(null);
+let menuScroll = 0;
+const quality = computed(() => qualities[settings.playback.qualityPriority[0]]);
+const waveform = [9, 17, 29, 15, 22, 38, 25, 16, 37, 56, 32, 20, 29, 52, 73, 46, 28, 41, 67, 52, 35, 18, 30, 51, 36, 22, 31, 17, 10];
+const groups = [
+  { title: "听歌偏好", items: ["playback", "lyrics"] },
+  { title: "音乐库", items: ["sources", "platforms", "sync"] },
+  { title: "通用", items: ["language", "update"] },
 ];
-const qualityOptions = [
-  { value: "320k", label: "高品质", code: "MP3 · 320 kbps" },
-  { value: "128k", label: "标准", code: "MP3 · 128 kbps" },
-  { value: "flac", label: "无损", code: "FLAC" },
-  { value: "flac24bit", label: "24-bit", code: "Hi-Res FLAC" },
-];
-const qualityMap = Object.fromEntries(qualityOptions.map((item) => [item.value, item]));
-const lyricOptions = [
-  {
-    key: "showTranslation",
-    label: "显示歌词翻译",
-    description: "平台提供翻译时，在原文下方同步显示。",
-  },
-  {
-    key: "showRomanization",
-    label: "显示罗马音",
-    description: "为非中文歌曲显示平台提供的发音歌词。",
-  },
-  {
-    key: "swapTranslationAndRomanization",
-    label: "调换翻译与罗马音顺序",
-    description: "同时开启两种辅助歌词时，交换上下顺序。",
-  },
-  {
-    key: "karaoke",
-    label: "逐字歌词",
-    description: "平台支持时，按每个字的时间点亮歌词。",
-  },
-  {
-    key: "playbackTraditional",
-    label: "播放歌词转换为繁体",
-    description: "同步歌词与播放界面使用繁体中文显示。",
-  },
-];
-const playbackOptions = [
-  {
-    key: "powerSaveBlocker",
-    label: "播放时阻止设备休眠",
-    description: "仅在歌曲实际播放时保持唤醒，暂停后自动恢复。",
-  },
-  {
-    key: "maxOutputChannelCount",
-    label: "使用设备最大声道数",
-    description: "通过 Web Audio 按设备支持的最大声道数输出。",
-  },
-  {
-    key: "pauseOnDeviceChange",
-    label: "输出设备变化时暂停",
-    description: "耳机拔出或蓝牙断开时暂停，避免声音意外外放。",
-  },
-].filter(({ key }) => !player.nativeAndroid || key !== "maxOutputChannelCount");
-const busy = computed(() => !settings.desktopAvailable || settings.saving);
-const orderedQualityOptions = computed(
-  () => qualityOrder.value.map((value) => qualityMap[value]).filter(Boolean),
-);
-const audioOutputOptions = computed(() => {
-  const defaultDevice = audioOutputs.value.find(
-    (device) => device.deviceId === DEFAULT_MEDIA_DEVICE_ID,
-  );
-  const options = [{
-    deviceId: DEFAULT_MEDIA_DEVICE_ID,
-    label: defaultDevice?.label || "系统默认音频输出",
-  }];
-  for (const device of audioOutputs.value) {
-    if (device.deviceId !== DEFAULT_MEDIA_DEVICE_ID) {
-      options.push({ deviceId: device.deviceId, label: device.label });
-    }
-  }
-  const current = settings.playback.mediaDeviceId;
-  if (
-    current !== DEFAULT_MEDIA_DEVICE_ID
-    && !options.some((option) => option.deviceId === current)
-  ) {
-    options.push({ deviceId: current, label: "当前设备（暂不可用）" });
-  }
-  return options;
+const titles = {
+  quality: "音质优先级", playback: "播放与音频", lyrics: "歌词显示", sources: "自定义音乐源",
+  platforms: "平台显示名称", sync: "数据同步", language: "界面语言", update: "应用更新",
+};
+const syncState = computed(() => {
+  if (sync.review) return "待确认";
+  if (sync.busy) return "处理中…";
+  if (sync.error) return "需要处理";
+  if (!sync.sources.length) return "未配置";
+  if (sync.sources.some(source => source.automatic && source.connected)) return "自动同步";
+  return sync.sources.some(source => source.connected) ? "手动同步" : "待授权";
 });
-const audioDeviceDisabled = computed(
-  () => busy.value
-    || !audioOutputSupported
-    || settings.playback.maxOutputChannelCount,
-);
-const audioOutputStatus = computed(() => {
-  if (player.nativeAndroid) return "播放设备由 Android 系统管理。";
-  if (!audioOutputSupported) return "当前 WebView 不支持切换音频输出，将跟随系统设备。";
-  if (player.audioOutputError) return player.audioOutputError;
-  if (settings.playback.maxOutputChannelCount) return "最大声道数模式固定使用系统默认输出。";
-  if (audioOutputsError.value) return audioOutputsError.value;
-  if (audioOutputsLoading.value) return "正在读取音频输出设备…";
-  if (audioOutputs.value.length <= 1) return "未检测到其他输出设备。";
-  return "切换后立即生效，部分设备会从下一首开始使用新输出。";
+const summaries = computed(() => {
+  const lyrics = settings.lyrics;
+  const lyricModes = [lyrics.showTranslation && "翻译", lyrics.showRomanization && "罗马音", lyrics.karaoke && "逐字"].filter(Boolean);
+  const custom = platformDefinitions.some(item => settings.platformNames[item.id] !== item.defaultName);
+  const enabled = sources.value.filter(item => item.enabled).length;
+  return {
+    playback: settings.playback.mediaDeviceId === DEFAULT_MEDIA_DEVICE_ID ? "系统默认输出" : "指定设备",
+    lyrics: lyricModes.join(" · ") || "原文",
+    sources: enabled ? `已启用 ${enabled} 个` : "未启用",
+    platforms: custom ? "已修改" : "默认",
+    sync: syncState.value,
+    language: languages.find(item => item.value === settings.locale)?.label,
+    update: update.release?.available ? "有新版本" : update.current && `v${update.current}`,
+  };
 });
 
-function currentPlatformName(platform) {
-  return settings.platformNames?.[platform.id] || platform.defaultName;
+function open(id) {
+  if (id === "sources") emit("open-sources");
+  else emit("open-section", id);
 }
 
-function syncPlatformDrafts(names) {
-  for (const platform of platformDefinitions) {
-    platformDrafts[platform.id] = names?.[platform.id] || platform.defaultName;
-    platformErrors[platform.id] = "";
-  }
+function backWithinSync() {
+  return syncPanel.value?.goBack() ?? false;
 }
+defineExpose({ backWithinSync });
 
-async function changeLanguage(event) {
-  if (busy.value) return;
-  try {
-    await settings.setLocale(event.target.value);
-    showMobileToast("界面语言已更新");
-  } catch (cause) {
-    showMobileToast(String(cause?.message || cause || "语言设置保存失败"), "error");
-  }
-}
-
-async function savePlatformName(platform) {
-  if (busy.value) return;
-  const name = normalizePlatformName(platformDrafts[platform.id]);
-  if (!name) {
-    platformErrors[platform.id] = `显示名称不能为空，且最多 ${MAX_PLATFORM_NAME_LENGTH} 个字符`;
-    return;
-  }
-  platformDrafts[platform.id] = name;
-  platformErrors[platform.id] = "";
-  if (name === currentPlatformName(platform)) return;
-  try {
-    await settings.setPlatformName(platform.id, name);
-    showMobileToast(`「${name}」已保存`);
-  } catch (cause) {
-    platformErrors[platform.id] = String(cause?.message || cause || "显示名称保存失败");
-  }
-}
-
-async function resetPlatformNames(kind) {
-  if (busy.value) return;
-  try {
-    await settings.resetPlatformNames(kind);
-    syncPlatformDrafts(settings.platformNames);
-    showMobileToast(kind === "original" ? "已恢复平台原名" : "已恢复默认显示名");
-  } catch (cause) {
-    showMobileToast(String(cause?.message || cause || "重置平台名称失败"), "error");
-  }
-}
-
-async function toggleLyricOption(option, enabled) {
-  if (busy.value) return;
-  try {
-    await settings.setLyricSetting(option.key, enabled);
-  } catch (cause) {
-    showMobileToast(String(cause?.message || cause || "歌词设置保存失败"), "error");
-  }
-}
-
-async function togglePlaybackOption(option, enabled) {
-  if (busy.value) return;
-  try {
-    if (option.key === "maxOutputChannelCount") {
-      await settings.setMaxOutputChannelCount(enabled);
-      if (enabled && settings.playback.mediaDeviceId !== DEFAULT_MEDIA_DEVICE_ID) {
-        showMobileToast("已为最大声道数模式切回系统默认设备");
-      }
-    } else {
-      await settings.setPlaybackToggle(option.key, enabled);
-    }
-  } catch (cause) {
-    showMobileToast(String(cause?.message || cause || "播放设置保存失败"), "error");
-  }
-}
-
-async function refreshAudioOutputs() {
-  if (!audioOutputSupported) return;
-  audioOutputsLoading.value = true;
-  try {
-    audioOutputs.value = await listAudioOutputDevices();
-    audioOutputsError.value = "";
-  } catch (cause) {
-    audioOutputsError.value = String(cause?.message || cause || "读取音频输出设备失败");
-  } finally {
-    audioOutputsLoading.value = false;
-  }
-}
-
-async function changeAudioOutput(event) {
-  if (audioDeviceDisabled.value) return;
-  const deviceId = event.target.value;
-  if (deviceId === settings.playback.mediaDeviceId) return;
-  try {
-    await settings.setMediaDeviceId(deviceId);
-    const selected = audioOutputOptions.value.find((option) => option.deviceId === deviceId);
-    showMobileToast(`已切换至「${selected?.label || "系统默认音频输出"}」`);
-  } catch (cause) {
-    showMobileToast(String(cause?.message || cause || "音频输出设备保存失败"), "error");
-  }
-}
-
-async function moveQuality(index, offset) {
-  if (busy.value) return;
-  const target = index + offset;
-  if (target < 0 || target >= qualityOrder.value.length) return;
-  const next = [...qualityOrder.value];
-  [next[index], next[target]] = [next[target], next[index]];
-  qualityOrder.value = next;
-  try {
-    await settings.setQualityPriority(next);
-  } catch (cause) {
-    qualityOrder.value = [...settings.playback.qualityPriority];
-    showMobileToast(String(cause?.message || cause || "音质优先级保存失败"), "error");
-  }
-}
-
-watch(() => settings.platformNames, syncPlatformDrafts, { immediate: true });
-watch(() => settings.playback.qualityPriority, (priority) => {
-  qualityOrder.value = [...priority];
-}, { deep: true });
+watch(() => props.section, async (section, previous) => {
+  if (!previous) menuScroll = scroll.value.scrollTop;
+  await nextTick();
+  scroll.value.scrollTop = section ? 0 : menuScroll;
+  const target = section ? heading.value : scroll.value.querySelector(`[data-item="${previous}"]`);
+  target?.focus({ preventScroll: true });
+});
 
 onMounted(() => {
-  void refreshAudioOutputs();
-  navigator.mediaDevices?.addEventListener?.("devicechange", refreshAudioOutputs);
-});
-
-onBeforeUnmount(() => {
-  navigator.mediaDevices?.removeEventListener?.("devicechange", refreshAudioOutputs);
+  void loadAppVersion();
+  void loadMusicSources().catch(() => {});
 });
 </script>
 
 <template>
-  <main class="mobile-page-scroll settings-page" aria-label="系统设置">
-    <div class="mobile-page-body settings-body">
-      <MobileSubHeader title="系统设置" kicker="PREFERENCES" @back="emit('back')" />
-
-      <section class="settings-intro">
-        <p class="m-eyebrow">MAKE IT FEEL LIKE YOURS</p>
-        <h1>按你的方式，<br /><span>听完这一首。</span></h1>
-        <div v-if="!settings.desktopAvailable" class="settings-banner">
-          <MobileIcon name="help" />
-          <span>浏览器预览模式不会保存设置；使用 Tauri 运行时可正常持久化。</span>
-        </div>
-        <p v-else-if="settings.saving" class="settings-save-state">正在保存设置…</p>
-        <p v-else-if="settings.error" class="settings-save-state is-error">{{ settings.error }}</p>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section-head">
-          <span>基本设置</span>
-          <small>GENERAL</small>
-        </header>
-        <article class="settings-card">
-          <div class="settings-row">
-            <div class="settings-row-copy">
-              <strong>界面语言</strong>
-              <p>选择应用界面和提示信息使用的语言。</p>
-            </div>
-            <label class="settings-select">
-              <select :value="settings.locale" :disabled="busy" aria-label="界面语言" @change="changeLanguage">
-                <option v-for="option in languageOptions" :key="option.value" :value="option.value" :lang="option.lang">
-                  {{ option.label }}
-                </option>
-              </select>
-              <MobileIcon name="down" />
-            </label>
-          </div>
-        </article>
-      </section>
-
-      <section class="settings-section">
-        <LibrarySyncPanel compact />
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section-head">
-          <span>平台显示名称</span>
-          <small>SOURCES</small>
-        </header>
-        <article class="settings-card settings-platform-card">
-          <div class="settings-platform-head">
-            <p>自定义名称会应用到搜索、歌单、榜单与播放界面。</p>
-            <div>
-              <button type="button" :disabled="busy" @click="resetPlatformNames('default')">恢复默认</button>
-              <button type="button" :disabled="busy" @click="resetPlatformNames('original')">恢复原名</button>
-            </div>
-          </div>
-          <label v-for="platform in platformDefinitions" :key="platform.id" class="settings-platform-row">
-            <span class="settings-platform-mark"><MobileIcon name="source" /></span>
-            <span class="settings-platform-copy">
-              <strong>{{ currentPlatformName(platform) }}</strong>
-              <small>{{ platform.originalName }}</small>
+  <main ref="scroll" class="mobile-page-scroll preferences is-mobile" data-rapid-taps aria-label="系统设置">
+    <div class="mobile-page-body">
+      <header class="m-topbar pref-header">
+        <button type="button" class="back" aria-label="返回" @click="backWithinSync() || emit('back')"><MobileIcon name="back" /></button>
+        <h1 ref="heading" tabindex="-1">{{ syncPanel?.stepTitle || titles[section] || '系统设置' }}</h1>
+        <span v-if="settings.saving" class="pref-note" role="status">正在保存…</span>
+      </header>
+      <div :key="section" class="pref-body">
+        <p v-if="failure" class="pref-error" role="alert">{{ failure }}</p>
+        <div v-if="!section" class="pref-stack menu">
+          <button class="quality" data-item="quality" type="button" @click="open('quality')">
+            <span class="quality-copy">
+              <span>音质优先级</span>
+              <strong>{{ quality.label }}</strong>
+              <small>{{ quality.format }}</small>
             </span>
-            <input
-              v-model="platformDrafts[platform.id]"
-              type="text"
-              :maxlength="MAX_PLATFORM_NAME_LENGTH"
-              :disabled="busy"
-              :aria-label="`修改 ${currentPlatformName(platform)} 的显示名称`"
-              autocomplete="off"
-              spellcheck="false"
-              @input="platformErrors[platform.id] = ''"
-              @blur="savePlatformName(platform)"
-              @keydown.enter.prevent="savePlatformName(platform)"
-            />
-            <small v-if="platformErrors[platform.id]" class="settings-platform-error" role="alert">
-              {{ platformErrors[platform.id] }}
-            </small>
-          </label>
-        </article>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section-head">
-          <span>歌词</span>
-          <small>LYRICS</small>
-        </header>
-        <article class="settings-card">
-          <div v-for="option in lyricOptions" :key="option.key" class="settings-row">
-            <div class="settings-row-copy">
-              <strong>{{ option.label }}</strong>
-              <p>{{ option.description }}</p>
+            <span class="waveform" aria-hidden="true">
+              <i v-for="(height, i) in waveform" :key="i" :style="{ height: `${height}px` }"></i>
+            </span>
+            <MobileIcon name="forward" />
+          </button>
+          <section v-for="group in groups" :key="group.title">
+            <h2 class="pref-heading">{{ group.title }}</h2>
+            <div class="pref-group">
+              <button v-for="id in group.items" :key="id" :data-item="id" type="button" class="pref-row menu-item" @click="open(id)">
+                <span class="glyph"><SettingsIcon :name="id" /></span>
+                <span class="pref-name">{{ titles[id] }}</span>
+                <span class="summary" :class="{ attention: (id === 'sync' && (sync.review || sync.error)) || (id === 'update' && update.release?.available) }">{{ summaries[id] }}</span>
+                <MobileIcon name="forward" />
+              </button>
             </div>
-            <MobileSwitch
-              :model-value="settings.lyrics[option.key]"
-              :disabled="busy"
-              :label="option.label"
-              @update:model-value="toggleLyricOption(option, $event)"
-            />
-          </div>
-        </article>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section-head">
-          <span>播放与音频</span>
-          <small>PLAYBACK</small>
-        </header>
-        <article class="settings-card">
-          <div v-for="option in playbackOptions" :key="option.key" class="settings-row">
-            <div class="settings-row-copy">
-              <strong>{{ option.label }}</strong>
-              <p>{{ option.description }}</p>
-            </div>
-            <MobileSwitch
-              :model-value="settings.playback[option.key]"
-              :disabled="busy"
-              :label="option.label"
-              @update:model-value="togglePlaybackOption(option, $event)"
-            />
-          </div>
-        </article>
-
-        <article class="settings-card settings-quality-card">
-          <div class="settings-row settings-row--stack">
-            <div class="settings-row-copy">
-              <strong>音质优先级</strong>
-              <p>从上到下选择可用音质，当前项不可用时自动降级。</p>
-            </div>
-          </div>
-          <div class="settings-quality-list" role="list" aria-label="播放音质优先级">
-            <div
-              v-for="(option, index) in orderedQualityOptions"
-              :key="option.value"
-              class="settings-quality-item"
-              role="listitem"
-            >
-              <span class="settings-quality-index">{{ index + 1 }}</span>
-              <span class="settings-quality-copy">
-                <strong>{{ option.label }}</strong>
-                <small>{{ option.code }}</small>
-              </span>
-              <span class="settings-quality-actions">
-                <button type="button" :disabled="busy || index === 0" aria-label="提高音质优先级" @click="moveQuality(index, -1)">
-                  <MobileIcon name="up" />
-                </button>
-                <button type="button" :disabled="busy || index === orderedQualityOptions.length - 1" aria-label="降低音质优先级" @click="moveQuality(index, 1)">
-                  <MobileIcon name="down" />
-                </button>
-              </span>
-            </div>
-          </div>
-        </article>
-
-        <article class="settings-card">
-          <div class="settings-row settings-row--stack">
-            <div class="settings-row-copy">
-              <strong>音频输出</strong>
-              <p>选择声音输出的媒体设备，默认跟随系统。</p>
-            </div>
-            <label class="settings-select settings-select--wide">
-              <select
-                :value="settings.playback.mediaDeviceId"
-                :disabled="audioDeviceDisabled"
-                :aria-busy="audioOutputsLoading"
-                aria-label="音频输出设备"
-                @change="changeAudioOutput"
-              >
-                <option v-for="option in audioOutputOptions" :key="option.deviceId" :value="option.deviceId">
-                  {{ option.label }}
-                </option>
-              </select>
-              <MobileIcon name="down" />
-            </label>
-            <p class="settings-output-status">{{ audioOutputStatus }}</p>
-          </div>
-        </article>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section-head">
-          <span>扩展</span>
-          <small>EXTENSIONS</small>
-        </header>
-        <button type="button" class="settings-link-card" @click="emit('open-sources')">
-          <span class="settings-link-icon"><MobileIcon name="source" /></span>
-          <span>
-            <strong>自定义音乐源</strong>
-            <small>导入 URL 或本地 LX Music 脚本</small>
-          </span>
-          <MobileIcon name="forward" />
-        </button>
-      </section>
-
-      <footer class="settings-footer">
-        <span>STRMUSIC / LOCAL-FIRST</span>
-        <p>所有偏好保存在本机应用数据目录，不随账号同步。</p>
-      </footer>
+          </section>
+        </div>
+        <QualityOrder v-else-if="section === 'quality'" compact />
+        <AudioPreferences v-else-if="section === 'playback'" />
+        <LyricPreferences v-else-if="section === 'lyrics'" compact />
+        <PlatformNames v-else-if="section === 'platforms'" />
+        <LibrarySyncPanel v-else-if="section === 'sync'" ref="syncPanel" compact @step="scroll.scrollTop = 0" />
+        <AppUpdatePanel v-else-if="section === 'update'" compact />
+        <div v-else-if="section === 'language'" class="pref-group" role="group" aria-label="界面语言">
+          <button v-for="item in languages" :key="item.value" :lang="item.value" type="button" class="pref-row language"
+            :disabled="disabled" :aria-pressed="settings.locale === item.value" @click="save(() => settings.setLocale(item.value))">
+            {{ item.label }}<SettingsIcon v-if="settings.locale === item.value" name="check" />
+          </button>
+        </div>
+        <p v-if="!settings.desktopAvailable && section !== 'sync' && section !== 'update'" class="pref-note preview-note">浏览器预览模式，请在应用中修改设置</p>
+      </div>
     </div>
   </main>
 </template>
 
 <style scoped>
-.settings-page {
-  background:
-    radial-gradient(circle at 87% 2%, rgba(255, 77, 99, .07), transparent 26%),
-    transparent;
+.preferences {
+  touch-action: pan-x pan-y;
+  background: linear-gradient(180deg, #130f16, #0b0c11 300px);
+  scroll-padding: calc(var(--m-safe-top) + 68px) 0 calc(var(--m-dock-clearance) + 12px);
 }
-
-.settings-body {
-  padding-bottom: calc(32px + var(--m-dock-clearance));
+.pref-header {
+  min-height: calc(var(--m-safe-top) + 62px);
+  padding: calc(var(--m-safe-top) + 9px) 19px 9px 7px;
+  gap: 6px;
+  background: #130f16;
 }
-
-.settings-intro {
-  padding: 22px 20px 20px;
-}
-
-.settings-intro h1 {
-  margin: 12px 0 17px;
-  color: #f8f6f2;
-  font-size: clamp(30px, 8.8vw, 41px);
-  font-weight: 700;
-  letter-spacing: -.07em;
-  line-height: 1.07;
-}
-
-.settings-intro h1 span {
-  color: #aaa8b1;
-  font-weight: 510;
-}
-
-.settings-banner,
-.settings-save-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 9px 11px;
-  border: 1px solid rgba(255, 255, 255, .075);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, .03);
-  color: #888995;
-  font-size: 9px;
-  line-height: 1.5;
-}
-
-.settings-banner .mobile-icon {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
-  color: #92939e;
-}
-
-.settings-save-state {
-  display: block;
-  color: #8fb5ef;
-}
-
-.settings-save-state.is-error {
-  color: #ff9ba7;
-}
-
-.settings-section {
-  margin-top: 23px;
-}
-
-.settings-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 0 20px 9px;
-}
-
-.settings-section-head > span {
-  color: #e4e2de;
-  font-size: 14px;
-  font-weight: 630;
-}
-
-.settings-section-head small {
-  color: #565762;
-  font-family: "SFMono-Regular", monospace;
-  font-size: 7px;
-  letter-spacing: .12em;
-}
-
-.settings-card {
-  margin: 0 16px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, .075);
-  border-radius: 18px;
-  background:
-    linear-gradient(145deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .012));
-}
-
-.settings-row {
-  display: flex;
-  min-height: 68px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 15px;
-  padding: 13px 14px;
-}
-
-.settings-row + .settings-row {
-  border-top: 1px solid rgba(255, 255, 255, .06);
-}
-
-.settings-row--stack {
-  align-items: flex-start;
-  flex-direction: column;
-}
-
-.settings-row-copy {
-  min-width: 0;
-}
-
-.settings-row-copy strong {
-  display: block;
-  color: #dfddd8;
-  font-size: 11.5px;
-  font-weight: 590;
-}
-
-.settings-row-copy p {
-  max-width: 260px;
-  margin: 4px 0 0;
-  color: #747580;
-  font-size: 8.5px;
-  line-height: 1.55;
-}
-
-.settings-select {
-  position: relative;
-  display: inline-flex;
-  min-width: 112px;
-  flex: 0 0 auto;
-  align-items: center;
-}
-
-.settings-select--wide {
-  width: 100%;
-}
-
-.settings-select select {
-  width: 100%;
-  height: 35px;
-  padding: 0 31px 0 10px;
-  border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 10px;
-  outline: 0;
-  appearance: none;
-  background: rgba(255, 255, 255, .045);
-  color: #dedcd8;
-  font: inherit;
-  font-size: 9px;
-}
-
-.settings-select select:disabled {
-  opacity: .45;
-}
-
-.settings-select select option {
-  background: #1b1d24;
-  color: #f2f0eb;
-}
-
-.settings-select .mobile-icon {
-  position: absolute;
-  right: 10px;
-  width: 12px;
-  height: 12px;
-  color: #777884;
-  pointer-events: none;
-}
-
-.settings-platform-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 13px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, .06);
-}
-
-.settings-platform-head p {
-  margin: 0;
-  color: #747580;
-  font-size: 8px;
-  line-height: 1.55;
-}
-
-.settings-platform-head > div {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 5px;
-}
-
-.settings-platform-head button {
-  min-height: 27px;
-  padding: 0 8px;
-  border: 1px solid rgba(255, 255, 255, .085);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, .035);
-  color: #9a9ba6;
-  font: inherit;
-  font-size: 7px;
-}
-
-.settings-platform-row {
+.back {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 112px;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 13px;
-}
-
-.settings-platform-row + .settings-platform-row {
-  border-top: 1px solid rgba(255, 255, 255, .055);
-}
-
-.settings-platform-mark {
-  display: grid;
-  width: 31px;
-  height: 31px;
   place-items: center;
-  border: 1px solid rgba(255, 255, 255, .07);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, .03);
-  color: #8e8f9a;
-}
-
-.settings-platform-mark .mobile-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.settings-platform-copy {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-}
-
-.settings-platform-copy strong {
-  overflow: hidden;
-  color: #dbd9d5;
-  font-size: 10px;
-  font-weight: 570;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.settings-platform-copy small {
-  color: #5f606b;
-  font-size: 7px;
-}
-
-.settings-platform-row input {
-  width: 100%;
-  height: 32px;
-  min-width: 0;
-  padding: 0 9px;
-  border: 1px solid rgba(255, 255, 255, .09);
-  border-radius: 9px;
-  outline: 0;
-  background: rgba(255, 255, 255, .04);
-  color: #e8e6e2;
-  font: inherit;
-  font-size: 9px;
-}
-
-.settings-platform-row input:focus {
-  border-color: rgba(255, 77, 99, .5);
-}
-
-.settings-platform-row input:disabled {
-  opacity: .45;
-}
-
-.settings-platform-error {
-  grid-column: 2 / -1;
-  color: #ff9ba7;
-  font-size: 8px;
-  line-height: 1.4;
-}
-
-.settings-quality-card .settings-row {
-  min-height: 60px;
-  border-bottom: 1px solid rgba(255, 255, 255, .055);
-}
-
-.settings-quality-list {
-  padding: 5px;
-}
-
-.settings-quality-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px;
-  border-radius: 11px;
-}
-
-.settings-quality-item + .settings-quality-item {
-  margin-top: 2px;
-}
-
-.settings-quality-index {
-  display: grid;
-  width: 23px;
-  height: 23px;
-  flex: 0 0 23px;
-  place-items: center;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, .055);
-  color: #898a95;
-  font-family: "SFMono-Regular", monospace;
-  font-size: 8px;
-}
-
-.settings-quality-copy {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-  gap: 1px;
-}
-
-.settings-quality-copy strong {
-  color: #dddcd7;
-  font-size: 10px;
-  font-weight: 560;
-}
-
-.settings-quality-copy small {
-  color: #656671;
-  font-family: "SFMono-Regular", monospace;
-  font-size: 7px;
-}
-
-.settings-quality-actions {
-  display: flex;
-  gap: 4px;
-}
-
-.settings-quality-actions button {
-  display: grid;
-  width: 27px;
-  height: 27px;
-  place-items: center;
+  width: 44px;
+  height: 44px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, .08);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, .03);
-  color: #8d8e99;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
 }
-
-.settings-quality-actions button:disabled {
-  opacity: .22;
+.back:active { background: var(--pref-fill); }
+.back .mobile-icon { width: 24px; height: 24px; }
+.pref-header h1 {
+  flex: 1;
+  margin: 0;
+  outline: none;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: 0;
 }
-
-.settings-quality-actions .mobile-icon {
-  width: 13px;
-  height: 13px;
-}
-
-.settings-output-status {
-  margin: 2px 0 0;
-  color: #7c8eb0;
-  font-size: 8px;
-  line-height: 1.55;
-}
-
-.settings-link-card {
+.pref-body { padding: 12px 16px 0; }
+.pref-stack.menu { gap: 21px; }
+.quality {
   display: flex;
-  width: calc(100% - 32px);
-  min-height: 62px;
+  width: 100%;
+  min-height: 106px;
+  padding: 15px 15px 15px 20px;
+  justify-content: space-between;
   align-items: center;
-  gap: 11px;
-  margin: 0 16px;
-  padding: 11px 13px;
-  border: 1px solid rgba(255, 255, 255, .075);
-  border-radius: 17px;
-  background: rgba(255, 255, 255, .026);
-  color: inherit;
+  gap: 13px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 133, 154, .17);
+  background: radial-gradient(ellipse at 70% 45%, #9032455c, transparent 57%), linear-gradient(112deg, #421c2b, #2a1723 65%, #251b2b);
   text-align: left;
 }
-
-.settings-link-icon {
+.quality:active { filter: brightness(1.14); }
+.quality-copy { display: grid; gap: 2px; flex: none; }
+.quality-copy > span { color: #ffb0be; font-size: 13px; font-weight: 520; }
+.quality-copy strong { font-size: 23px; font-weight: 650; letter-spacing: 0; line-height: 1.4; }
+.quality-copy small { font-size: 13px; color: #dfc3cf; }
+.waveform {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 1 45%;
+  mask-image: linear-gradient(to right, transparent, black 30% 72%, transparent);
+}
+.waveform i {
+  width: 2.1%;
+  border-radius: 6px;
+  background: linear-gradient(to bottom, #ff91a6, #ff5172 57%, #b8416a);
+}
+.quality .mobile-icon { flex: none; width: 17px; color: #ecadbb; }
+.menu-item.pref-row { min-height: 60px; gap: 12px; padding: 10px 14px; }
+.menu-item.pref-row + .pref-row::before { left: 58px; }
+.menu-item .pref-name { flex: none; }
+.menu-item .mobile-icon { flex: none; margin-left: -5px; width: 16px; color: #82838f; }
+.glyph {
   display: grid;
-  width: 35px;
-  height: 35px;
-  flex: 0 0 35px;
   place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
   border-radius: 10px;
-  background: rgba(255, 77, 99, .1);
-  color: #ff98a5;
+  color: var(--glyph-color, #ff8597);
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
-
-.settings-link-icon .mobile-icon {
-  width: 16px;
-  height: 16px;
+[data-item="lyrics"] { --glyph-color: #bc9afc; }
+[data-item="sources"] { --glyph-color: #7bafff; }
+[data-item="platforms"] { --glyph-color: #f8be78; }
+[data-item="sync"] { --glyph-color: #70d5c4; }
+[data-item="language"] { --glyph-color: #8dacf7; }
+[data-item="update"] { --glyph-color: #a2c9dd; }
+.summary {
+  margin-left: auto;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 13px;
+  color: #a5a6b3;
 }
-
-.settings-link-card > span:nth-child(2) {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-  gap: 3px;
+.summary.attention, .language[aria-pressed="true"] { color: #ff8196; }
+.language.pref-row { min-height: 58px; }
+.pref-note.preview-note { margin-top: 22px; text-align: center; font-size: 12px; color: var(--m-muted); }
+@media (max-width: 359px) {
+  .pref-body { padding-inline: 12px; }
+  .menu-item.pref-row { gap: 9px; padding-inline: 11px; }
+  .menu-item.pref-row + .pref-row::before { left: 52px; }
 }
-
-.settings-link-card strong {
-  color: #dedcd8;
-  font-size: 11px;
-  font-weight: 580;
-}
-
-.settings-link-card small {
-  color: #6e6f7a;
-  font-size: 8px;
-}
-
-.settings-link-card > .mobile-icon {
-  width: 13px;
-  height: 13px;
-  color: #5b5c67;
-}
-
-.settings-footer {
-  margin: 34px 20px 5px;
-  padding-top: 21px;
-  border-top: 1px solid rgba(255, 255, 255, .05);
-  text-align: center;
-}
-
-.settings-footer span {
-  color: #545560;
-  font-family: "SFMono-Regular", monospace;
-  font-size: 7px;
-  letter-spacing: .12em;
-}
-
-.settings-footer p {
-  margin: 6px 0 0;
-  color: #484954;
-  font-size: 8px;
+@media (prefers-reduced-motion: no-preference) {
+  .pref-body { animation: preferences-in 160ms ease-out; }
+  @keyframes preferences-in {
+    from { opacity: .35; transform: translateY(4px); }
+  }
 }
 </style>
