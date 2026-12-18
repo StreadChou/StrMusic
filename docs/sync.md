@@ -10,9 +10,9 @@ StrMusic 在设备上读取 SQLite、合并音乐库，把压缩快照写入你�
 | --- | --- | --- |
 | 开通 WebDAV 的网盘，如坚果云、123 云盘 | 通用协议 → WebDAV | HTTPS 目录、用户名、应用密码 |
 | 自己的 S3 兼容存储桶 | 通用协议 → S3 协议 | Endpoint、存储桶、区域、访问密钥 |
-| 已通过 OpenList 挂载夸克网盘 | 网盘 → 夸克网盘 | OpenList 地址、挂载路径和 WebDAV 账号 |
-| 已通过 OpenList 挂载百度、123 或阿里云盘 | 网盘 → 对应网盘 → 已有 OpenList | OpenList 的 WebDAV 目录与账号 |
+| 已通过 OpenList 挂载网盘 | 通用协议 → WebDAV | 完整的 WebDAV 挂载目录地址、用户名和密码 |
 | 自己的百度网盘开放平台应用 | 网盘 → 百度网盘 → 设备码授权 | App Key、Secret Key、应用目录 |
+| 已获夸克 Open 应用权限 | 网盘 → 夸克网盘 | 应用 ID、Sign Key、Access Token、文件夹 ID |
 | 自己的 123 云盘开发者账号 | 网盘 → 123 云盘 → 个人开发者 | Client ID、Client Secret、文件夹 ID |
 | 已有百度、123 或阿里云盘访问令牌 | 网盘 → 对应网盘 → Access Token | 当前有效的访问令牌、目录路径或 ID |
 
@@ -35,14 +35,13 @@ StrMusic 在设备上读取 SQLite、合并音乐库，把压缩快照写入你�
 
 当前版本要求使用有效证书的公网 HTTPS 地址，直接填写本机或私网 IP 会被拒绝。填写已有的父目录，StrMusic 会在其下创建 `StrMusic-v1` 子目录。请给该账号列目录、创建目录、读取和写入文件的权限。
 
-### 夸克网盘通过已有 OpenList 同步
+### 通过 OpenList 的 WebDAV 同步
 
-1. 在 OpenList 的夸克存储设置中确认「根文件夹 ID」。`0` 表示网盘根目录，指定目录的 ID 会将挂载范围限定到该目录。把 WebDAV 策略设为「本地代理」，为同步账号授予目标目录的读写权限。
-2. 在 StrMusic 选择「网盘 → 夸克网盘」。将「OpenList 地址」填为实例地址，例如 `https://files.example.com`。「挂载路径」填该账号可见的目录，例如 `/Quark/Sync/`。如果账号根目录就是目标目录，填 `/`。
-3. 也可以直接在地址栏填写 `https://files.example.com/dav/Quark/Sync/`，此时将挂载路径留空。以上两种填法都会显示存档目录 `/dav/Quark/Sync/StrMusic-v1/`。
-4. 核对存档目录，填写 OpenList 用户名和密码，点击「验证并保存」。StrMusic 将连接保存为 WebDAV。旧版夸克 Open 同步源可在原记录中继续同步和更新授权。
+1. 在 OpenList 中为同步账号授予目标目录的读写权限，并将对应存储的 WebDAV 策略设为「本地代理」。
+2. 在 StrMusic 选择「添加同步源 → 通用协议 → WebDAV」。若实例地址为 `https://files.example.com`，该账号可见的挂载路径为 `/Quark/Sync/`，则「WebDAV 地址」填 `https://files.example.com/dav/Quark/Sync/`。
+3. 在「用户名」和「应用密码」中填写 OpenList 的 WebDAV 凭据，点击「验证并保存」。StrMusic 在选定目录下创建 `StrMusic-v1` 子目录。之前通过网盘入口保存的 OpenList 连接已按 WebDAV 存储，可以直接使用。
 
-OpenList 需要在同步时保持在线。部分驱动允许使用在线授权或刷新服务，相关数据流取决于实例配置。对授权中转有要求时，请核对所用驱动和实例设置。[OpenList WebDAV](https://doc.oplist.org/guide/advanced/webdav) · [WebDAV 策略](https://doc.oplist.org/guide/drivers/common) · [夸克驱动说明](https://doc.oplist.org/guide/drivers/quark)
+OpenList 需要在同步时保持在线。部分驱动允许使用在线授权或刷新服务，相关数据流取决于实例配置。对授权中转有要求时，请核对所用驱动和实例设置。[OpenList WebDAV](https://doc.oplist.org/guide/advanced/webdav) · [WebDAV 策略](https://doc.oplist.org/guide/drivers/common)
 
 ## 网盘 API 直连
 
@@ -52,6 +51,10 @@ OpenList 需要在同步时保持在线。部分驱动允许使用在线授权�
 2. 填入应用的 **App Key**，点击「获取百度用户码」，再点击「打开百度授权页」。在系统浏览器输入刚刚显示的用户码，确认应用和授权范围。
 3. 回到 StrMusic，填写该应用的 **Secret Key**，点击「已授权，验证并保存」。设备直接向百度换取访问令牌。Secret Key 只用于本次换取令牌。用户码过期时重新获取。
 4. 已有相同应用的有效令牌时可直接选「Access Token」。令牌过期后在该同步源点击「更新授权」。
+
+### 夸克网盘
+
+选择「网盘 → 夸克网盘」，填写同一个夸克 Open 应用的 AppID、Sign Key 和用户授权的 Access Token。在「文件夹 ID」中填写目标目录的 ID，根目录为 `0`。令牌到期后，在原同步源点击「更新授权」，填写 Sign Key 和新的 Access Token。
 
 ### 123 云盘
 
