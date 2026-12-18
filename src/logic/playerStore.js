@@ -7,13 +7,17 @@ import {
 } from "./audioOutput";
 import {
   cancelMusicUrlResolution,
+  closeMediaStream,
   confirmMusicUrlPlayback,
   prefetchMusicUrl,
   resolveMusicUrl,
   resolveNextMusicUrl,
   setPlaybackSleepInhibitor,
 } from "./playbackService";
-import { useSettingsStore } from "./settingsStore";
+import { platformDisplayName, useSettingsStore } from "./settingsStore";
+import { musicSourceRevision } from "./musicSourceStore";
+import { createAndroidPlayback, nativeAndroid } from "./androidPlayback";
+import { bindMediaSession } from "./mediaSession";
 
 const navigationItems = [
   { id: "home", label: "主页", icon: "home" },
@@ -47,6 +51,7 @@ const state = reactive({
 });
 
 const settings = useSettingsStore();
+const native = nativeAndroid ? createAndroidPlayback(state, settings, setError, clearQueueState) : null;
 let audio = null;
 let generation = 0;
 let loadedGeneration = -1;
@@ -60,6 +65,9 @@ let audioOutputSnapshotReady = false;
 let audioOutputMonitorStarted = false;
 let audioOutputRefresh = Promise.resolve();
 let resolutionSessionId = "";
+let pendingResolutionId = 0;
+let requestSequence = Date.now() * 1000;
+let playAttempt = 0;
 let confirmedResolutionSessionId = "";
 let resolutionAutoplay = false;
 // Audio error and play() rejection can describe the same candidate; bind fallback to that candidate.
@@ -86,13 +94,16 @@ function trackKey(track) {
   return `${track.source || "local"}:${track.id || track.title || "unknown"}:${track.artist || ""}`;
 }
 
-function normalizeTrack(track) {
+function normalizeTrack(track, fallbackSource = "") {
+  const source = track.source || fallbackSource;
   return {
     ...track,
+    source,
+    source_name: platformDisplayName(source, track.source_name),
     artist: track.artist || "",
     album: track.album || "",
     duration_seconds: Math.max(0, Number(track.duration_seconds) || 0),
-    queueId: track.queueId || trackKey(track),
+    queueId: track.queueId || trackKey({ ...track, source }),
   };
 }
 
@@ -112,10 +123,14 @@ function setError(message) {
 }
 
 function pausePlaybackInternal() {
+  playAttempt += 1;
+  clearResolutionConfirmTimer();
   state.isPlaying = false;
+  if (loadedGeneration === generation) state.isLoading = false;
   playbackBlocked = false;
   resolutionAutoplay = false;
-  audio?.pause();
+  if (native) native.control("pause");
+  else audio?.pause();
 }
 
 function audioErrorMessage(error) {
@@ -129,13 +144,15 @@ function audioErrorMessage(error) {
 function cancelActiveResolution() {
   clearResolutionConfirmTimer();
   const sessionId = resolutionSessionId;
+  const requestId = pendingResolutionId;
+  pendingResolutionId = 0;
   resolutionSessionId = "";
   confirmedResolutionSessionId = "";
   resolutionAutoplay = false;
   playbackCandidateId = 0;
   fallbackPendingCandidateId = -1;
-  if (sessionId) {
-    void cancelMusicUrlResolution(sessionId).catch((error) => {
+  if (sessionId || requestId) {
+    void cancelMusicUrlResolution(sessionId, requestId || undefined).catch((error) => {
       console.warn("取消播放地址解析失败", error);
     });
   }
@@ -152,7 +169,7 @@ function isAudioActuallyPlaying() {
 }
 
 function syncPlayingStateFromAudio() {
-  if (!isAudioActuallyPlaying()) return false;
+  if (!resolutionAutoplay || !isAudioActuallyPlaying() || audio.error) return false;
   loadedGeneration = generation;
   state.isPlaying = true;
   state.isLoading = false;
@@ -251,6 +268,8 @@ function requestResolutionFallback(
   if (requestedGeneration !== generation) return;
   if (!resolutionAutoplay) return;
   if (failedCandidateId !== playbackCandidateId) return;
+  if (!pendingSeekSeconds) pendingSeekSeconds = state.positionSeconds;
+  clearResolutionConfirmTimer();
   if (
     !resolutionSessionId
     || confirmedResolutionSessionId === resolutionSessionId
@@ -258,9 +277,12 @@ function requestResolutionFallback(
     // Prefetched and already-confirmed candidates have no reusable backend session.
     resolutionSessionId = "";
     confirmedResolutionSessionId = "";
+    if (freshResolutionGeneration === requestedGeneration) return;
+    state.isPlaying = true;
     void resolveCurrentTrackFresh(requestedGeneration);
     return;
   }
+  state.isPlaying = true;
   fallbackPendingCandidateId = failedCandidateId;
   if (!fallbackWorkers.has(requestedGeneration)) {
     void runResolutionFallback(requestedGeneration);
@@ -280,7 +302,7 @@ async function resolveCurrentTrackFresh(requestedGeneration) {
   state.isLoading = true;
   state.error = "";
   try {
-    const resolved = await resolveMusicUrl(track, settings.playback.qualityPriority);
+    const resolved = await resolveForPlayback(track);
     if (requestedGeneration !== generation) {
       if (resolved?.sessionId) {
         void cancelMusicUrlResolution(resolved.sessionId).catch(() => {});
@@ -297,7 +319,18 @@ async function resolveCurrentTrackFresh(requestedGeneration) {
 }
 
 function qualitySignature(qualities = settings.playback.qualityPriority) {
-  return [...qualities].join(",");
+  return `${musicSourceRevision.value}:${qualities.join(",")}`;
+}
+
+async function resolveForPlayback(track) {
+  const id = ++requestSequence;
+  pendingResolutionId = id;
+  currentResolvedQualityKey = qualitySignature();
+  try {
+    return await resolveMusicUrl(track, settings.playback.qualityPriority, id);
+  } finally {
+    if (pendingResolutionId === id) pendingResolutionId = 0;
+  }
 }
 
 function prefetchKey(track, quality = qualitySignature()) {
@@ -345,7 +378,7 @@ function adjacentPrefetchTargets() {
 }
 
 function predictionPrefetchTargets() {
-  if (!predictionSnapshot) return [];
+  if (state.shuffle || !predictionSnapshot) return [];
   const qualities = [...settings.playback.qualityPriority];
   const quality = qualitySignature(qualities);
   const currentTrackKey = state.currentIndex >= 0
@@ -379,6 +412,7 @@ function desiredPrefetchTargets() {
 function clearPrefetchCache() {
   prefetchCache.clear();
   prefetchQueue = [];
+  prefetchInFlight.clear();
 }
 
 function storePrefetchedResolution(key, resolved) {
@@ -424,6 +458,10 @@ function prefetchTargetStillNeeded(target) {
 }
 
 function schedulePrefetch() {
+  if (native) {
+    native.predict(predictionPrefetchTargets());
+    return;
+  }
   const targets = desiredPrefetchTargets();
   const keepKeys = new Set(targets.map((target) => target.key));
   for (const key of [...prefetchCache.keys()]) {
@@ -437,6 +475,7 @@ function schedulePrefetch() {
 
 function setPlaybackPrediction(tracks, {
   index = 0,
+  source = "",
   count = PREDICTION_TRACK_COUNT,
   delay = PREDICTION_DELAY_MS,
 } = {}) {
@@ -448,7 +487,7 @@ function setPlaybackPrediction(tracks, {
   const selected = (Array.isArray(tracks) ? tracks : [])
     .slice(offset, offset + limit)
     .filter(Boolean)
-    .map(normalizeTrack);
+    .map((track) => normalizeTrack(track, source));
   const signature = selected.map(trackKey).join("\u0000");
   if (signature === predictionSignature) return;
   predictionSignature = signature;
@@ -507,7 +546,7 @@ async function runPrefetchWorker() {
 }
 
 function takePrefetchedResolution(track) {
-  if (!track) return null;
+  if (!track || state.shuffle) return null;
   const key = prefetchKey(track);
   const resolved = prefetchCache.get(key);
   if (!resolved) return null;
@@ -518,6 +557,7 @@ function takePrefetchedResolution(track) {
 function cacheCurrentResolution(track = state.queue[state.currentIndex]) {
   if (
     !track
+    || state.shuffle
     || currentCandidateFailed
     || !currentResolved?.mediaUrl
     || !currentResolvedQualityKey
@@ -533,9 +573,11 @@ function cacheCurrentResolution(track = state.queue[state.currentIndex]) {
 function discardAudio() {
   loadedGeneration = -1;
   if (!audio) return;
+  const mediaUrl = audio.getAttribute("src");
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
+  void closeMediaStream(mediaUrl).catch((error) => console.warn("释放音频流失败", error));
 }
 
 function applyPendingSeek() {
@@ -554,6 +596,7 @@ function applyPendingSeek() {
 }
 
 async function playAudio(expectedCandidateId = playbackCandidateId) {
+  const attempt = ++playAttempt;
   const requestedGeneration = generation;
   const candidateId = expectedCandidateId;
   const player = ensureAudio();
@@ -572,7 +615,10 @@ async function playAudio(expectedCandidateId = playbackCandidateId) {
     await player.play();
     await resumeOutput;
     if (
-      requestedGeneration !== generation
+      attempt !== playAttempt
+      || !resolutionAutoplay
+      || player.paused
+      || requestedGeneration !== generation
       || candidateId !== playbackCandidateId
       || loadedGeneration !== requestedGeneration
     ) {
@@ -586,7 +632,9 @@ async function playAudio(expectedCandidateId = playbackCandidateId) {
     return true;
   } catch (error) {
     if (
-      requestedGeneration !== generation
+      attempt !== playAttempt
+      || !resolutionAutoplay
+      || requestedGeneration !== generation
       || candidateId !== playbackCandidateId
       || loadedGeneration !== requestedGeneration
       || error?.name === "AbortError"
@@ -609,7 +657,7 @@ async function playAudio(expectedCandidateId = playbackCandidateId) {
 }
 
 function handleEnded() {
-  if (loadedGeneration !== generation) return;
+  if (loadedGeneration !== generation || !resolutionAutoplay) return;
   if (state.repeatMode === "one") {
     if (!audio) return;
     audio.currentTime = 0;
@@ -668,7 +716,7 @@ function ensureAudio() {
     applyPendingSeek();
   });
   audio.addEventListener("playing", () => {
-    if (!audio || loadedGeneration !== generation) return;
+    if (!audio || audio.paused || !resolutionAutoplay || loadedGeneration !== generation) return;
     state.isLoading = false;
     state.isPlaying = true;
     state.error = "";
@@ -694,7 +742,7 @@ function ensureAudio() {
 }
 
 function setCurrent(index, autoplay = true, cacheOutgoing = true) {
-  if (index < 0 || index >= state.queue.length) return false;
+  if (!Number.isInteger(index) || index < 0 || index >= state.queue.length) return false;
   const track = state.queue[index];
   if (cacheOutgoing && index !== state.currentIndex) cacheCurrentResolution();
   cancelActiveResolution();
@@ -715,13 +763,21 @@ function setCurrent(index, autoplay = true, cacheOutgoing = true) {
   playbackBlocked = false;
   resolutionAutoplay = Boolean(autoplay);
   discardAudio();
-  void loadTrack(track, generation);
+  if (native) native.load();
+  else void loadTrack(track, generation);
   return true;
 }
 
 function resumeCurrent() {
   if (state.currentIndex < 0 || state.currentIndex >= state.queue.length) {
     return false;
+  }
+  if (native) {
+    if (state.error) return retry();
+    state.isPlaying = true;
+    state.error = "";
+    native.control("play");
+    return true;
   }
   if (playbackBlocked && loadedGeneration === generation && audio?.getAttribute("src")) {
     playbackBlocked = false;
@@ -735,6 +791,7 @@ function resumeCurrent() {
   if (
     loadedGeneration === generation
     && audio
+    && state.durationSeconds > 0
     && audio.currentTime >= Math.max(0, state.durationSeconds - 0.1)
   ) {
     audio.currentTime = 0;
@@ -750,7 +807,8 @@ function resumeCurrent() {
   return true;
 }
 
-function stopPlayback() {
+function stopPlayback(stoppedBySystem = false) {
+  if (!stoppedBySystem) native?.stop();
   cancelActiveResolution();
   currentResolved = null;
   currentResolvedQualityKey = "";
@@ -767,13 +825,13 @@ function stopPlayback() {
   pendingSeekSeconds = 0;
   playbackBlocked = false;
   discardAudio();
-  schedulePrefetch();
+  clearPlaybackPrediction();
 }
 
-function clearQueueState() {
+function clearQueueState(stoppedBySystem = false) {
   state.queue.splice(0, state.queue.length);
   state.currentIndex = -1;
-  stopPlayback();
+  stopPlayback(stoppedBySystem === true);
 }
 
 function retry() {
@@ -783,14 +841,40 @@ function retry() {
   return setCurrent(state.currentIndex, true);
 }
 
+function setQueue(tracks, { index = 0, autoplay = true, source = "", resume = false } = {}) {
+  if (!Array.isArray(tracks) || !Number.isInteger(index)) return false;
+  const queue = tracks.filter(Boolean).map((track) => normalizeTrack(track, source));
+  if (!queue.length) {
+    clearQueueState();
+    return false;
+  }
+  const target = Math.min(Math.max(index, 0), queue.length - 1);
+  const sameTrack = resume && trackKey(state.queue[state.currentIndex]) === queue[target].queueId;
+  if (!sameTrack) cacheCurrentResolution();
+  state.queue = queue;
+  if (sameTrack) {
+    state.currentIndex = target;
+    native?.syncQueue();
+    return resumeCurrent();
+  }
+  return setCurrent(target, autoplay, false);
+}
+
+function playFromList(tracks, index, source = "") {
+  if (!Array.isArray(tracks) || !Number.isInteger(index) || !tracks[index]) return false;
+  const offset = tracks.slice(0, index).filter(Boolean).length;
+  return setQueue(tracks, { source, index: offset, resume: true });
+}
+
 async function applyResolvedCandidate(resolved, requestedGeneration) {
-  clearResolutionConfirmTimer();
   if (requestedGeneration !== generation) {
     if (resolved?.sessionId) {
       void cancelMusicUrlResolution(resolved.sessionId).catch(() => {});
     }
     return;
   }
+  clearResolutionConfirmTimer();
+  if (resolved.sessionId) resolutionSessionId = resolved.sessionId;
   const player = ensureAudio();
   if (!player) {
     setError("当前环境不支持音频播放");
@@ -798,9 +882,7 @@ async function applyResolvedCandidate(resolved, requestedGeneration) {
     return;
   }
   playbackCandidateId += 1;
-  if (resolved.sessionId) resolutionSessionId = resolved.sessionId;
   currentResolved = resolved;
-  currentResolvedQualityKey = qualitySignature();
   currentCandidateFailed = false;
   state.isLoading = true;
   state.error = "";
@@ -819,8 +901,9 @@ async function applyResolvedCandidate(resolved, requestedGeneration) {
 }
 
 async function loadTrack(track, requestedGeneration) {
+  const signature = qualitySignature();
   let prefetched = takePrefetchedResolution(track);
-  if (!prefetched) {
+  if (!prefetched && !state.shuffle) {
     const pending = prefetchInFlight.get(prefetchKey(track));
     if (pending) {
       try {
@@ -830,13 +913,16 @@ async function loadTrack(track, requestedGeneration) {
       }
     }
   }
+  if (requestedGeneration !== generation) return;
+  if (state.shuffle || signature !== qualitySignature()) prefetched = null;
   if (prefetched) {
+    currentResolvedQualityKey = signature;
     await applyResolvedCandidate(prefetched, requestedGeneration);
     return;
   }
   let resolved;
   try {
-    resolved = await resolveMusicUrl(track, settings.playback.qualityPriority);
+    resolved = await resolveForPlayback(track);
   } catch (error) {
     if (requestedGeneration !== generation) return;
     setError(error?.message || error || "无法解析当前歌曲的播放地址");
@@ -946,7 +1032,7 @@ watch(
   },
 );
 watch(
-  () => state.isPlaying && settings.playback.powerSaveBlocker,
+  () => !native && state.isPlaying && settings.playback.powerSaveBlocker,
   scheduleSleepInhibitorSync,
 );
 watch(
@@ -962,14 +1048,40 @@ watch(
   () => qualitySignature(),
   () => {
     clearPrefetchCache();
+    if (native) {
+      native.configure(true);
+    } else if (state.currentIndex >= 0 && !state.error) {
+      // A playing file may finish, but a pending candidate must use the new settings.
+      if (loadedGeneration !== generation || currentCandidateFailed) {
+        const position = state.positionSeconds;
+        setCurrent(state.currentIndex, resolutionAutoplay, false);
+        pendingSeekSeconds = position;
+      } else {
+        const autoplay = resolutionAutoplay;
+        cancelActiveResolution();
+        resolutionAutoplay = autoplay;
+        currentResolvedQualityKey = "";
+        freshResolutionGeneration = -1;
+      }
+    }
     schedulePrefetch();
   },
+  { flush: "sync" },
 );
-startAudioOutputMonitoring();
+if (native) {
+  watch(() => [state.repeatMode, state.shuffle, state.volume, settings.playback.powerSaveBlocker,
+    settings.playback.pauseOnDeviceChange], () => native.configure(false));
+} else {
+  startAudioOutputMonitoring();
+  bindMediaSession(usePlayerStore());
+}
 
 export function usePlayerStore() {
   return {
     navigationItems,
+    nativeAndroid,
+    playFromList,
+    setQueue,
     get queue() { return state.queue; },
     get queueLength() { return state.queue.length; },
     get currentIndex() { return state.currentIndex; },
@@ -1008,11 +1120,16 @@ export function usePlayerStore() {
     pause() {
       pausePlaybackInternal();
     },
+    resume: resumeCurrent,
     seek(seconds) {
       const duration = state.durationSeconds;
       if (duration <= 0) return false;
       const target = Math.min(Math.max(Number(seconds) || 0, 0), duration);
       state.positionSeconds = target;
+      if (native) {
+        native.control("seek", Math.round(target * 1000));
+        return true;
+      }
       if (loadedGeneration === generation && audio && audio.readyState >= 1) {
         try {
           audio.currentTime = target;
@@ -1073,23 +1190,8 @@ export function usePlayerStore() {
       if (play) {
         if (index === state.currentIndex) resumeCurrent();
         else setCurrent(index, true);
-      }
+      } else native?.syncQueue();
       return index;
-    },
-    setQueue(tracks, { index = 0, autoplay = true } = {}) {
-      const nextQueue = tracks.filter(Boolean).map(normalizeTrack);
-      if (nextQueue.length) cacheCurrentResolution();
-      state.queue.splice(0, state.queue.length, ...nextQueue);
-      if (!nextQueue.length) {
-        state.currentIndex = -1;
-        stopPlayback();
-        return false;
-      }
-      return setCurrent(
-        Math.min(Math.max(index, 0), nextQueue.length - 1),
-        autoplay,
-        false,
-      );
     },
     removeFromQueue(index) {
       if (index < 0 || index >= state.queue.length) return false;
@@ -1102,8 +1204,9 @@ export function usePlayerStore() {
       } else if (index < state.currentIndex) {
         state.currentIndex -= 1;
       } else if (wasCurrent) {
-        setCurrent(Math.min(index, state.queue.length - 1), wasPlaying);
+        setCurrent(Math.min(index, state.queue.length - 1), wasPlaying, false);
       }
+      if (!wasCurrent) native?.syncQueue();
       return true;
     },
     moveInQueue(from, to) {
@@ -1115,6 +1218,7 @@ export function usePlayerStore() {
       if (state.currentIndex === from) state.currentIndex = to;
       else if (from < state.currentIndex && to >= state.currentIndex) state.currentIndex -= 1;
       else if (from > state.currentIndex && to <= state.currentIndex) state.currentIndex += 1;
+      native?.syncQueue();
       return true;
     },
     selectQueueTrack(index) {
@@ -1131,6 +1235,9 @@ export function usePlayerStore() {
     toggleShuffle() {
       state.shuffle = !state.shuffle;
       return state.shuffle;
+    },
+    setRepeat(mode) {
+      if (repeatModes.includes(mode)) state.repeatMode = mode;
     },
     toggleRepeat() {
       state.repeatMode = repeatModes[(repeatModes.indexOf(state.repeatMode) + 1) % repeatModes.length];

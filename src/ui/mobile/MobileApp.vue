@@ -454,6 +454,7 @@ onBeforeUnmount(() => {
       :track="player.currentTrack"
       :playing="player.isPlaying"
       :loading="player.isLoading"
+      :error="player.error"
       :position-seconds="player.positionSeconds"
       :duration-seconds="player.durationSeconds"
       :has-previous="player.hasPrevious"

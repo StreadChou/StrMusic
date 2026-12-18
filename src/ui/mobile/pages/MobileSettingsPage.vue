@@ -14,6 +14,7 @@ import { DEFAULT_MEDIA_DEVICE_ID } from "../../../logic/settingsService";
 import { useSettingsStore } from "../../../logic/settingsStore";
 import MobileIcon from "../components/MobileIcon.vue";
 import MobileSubHeader from "../components/MobileSubHeader.vue";
+import LibrarySyncPanel from "../../shared/LibrarySyncPanel.vue";
 import MobileSwitch from "../components/MobileSwitch.vue";
 import { showMobileToast } from "../useMobileToast";
 
@@ -26,7 +27,7 @@ const platformErrors = reactive({});
 const audioOutputs = ref([]);
 const audioOutputsLoading = ref(false);
 const audioOutputsError = ref("");
-const audioOutputSupported = audioOutputSelectionSupported();
+const audioOutputSupported = !player.nativeAndroid && audioOutputSelectionSupported();
 const qualityOrder = ref([...settings.playback.qualityPriority]);
 
 const languageOptions = [
@@ -86,7 +87,7 @@ const playbackOptions = [
     label: "输出设备变化时暂停",
     description: "耳机拔出或蓝牙断开时暂停，避免声音意外外放。",
   },
-];
+].filter(({ key }) => !player.nativeAndroid || key !== "maxOutputChannelCount");
 const busy = computed(() => !settings.desktopAvailable || settings.saving);
 const orderedQualityOptions = computed(
   () => qualityOrder.value.map((value) => qualityMap[value]).filter(Boolean),
@@ -119,6 +120,7 @@ const audioDeviceDisabled = computed(
     || settings.playback.maxOutputChannelCount,
 );
 const audioOutputStatus = computed(() => {
+  if (player.nativeAndroid) return "播放设备由 Android 系统管理。";
   if (!audioOutputSupported) return "当前 WebView 不支持切换音频输出，将跟随系统设备。";
   if (player.audioOutputError) return player.audioOutputError;
   if (settings.playback.maxOutputChannelCount) return "最大声道数模式固定使用系统默认输出。";
@@ -296,6 +298,10 @@ onBeforeUnmount(() => {
             </label>
           </div>
         </article>
+      </section>
+
+      <section class="settings-section">
+        <LibrarySyncPanel compact />
       </section>
 
       <section class="settings-section">

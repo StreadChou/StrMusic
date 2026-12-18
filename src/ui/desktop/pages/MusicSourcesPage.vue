@@ -209,7 +209,7 @@ function formatDate(seconds) {
     <section class="sources-summary" aria-label="音乐源概览">
       <span><strong>{{ sources.length }}</strong> 个音乐源</span>
       <span><i class="sources-status-dot"></i><strong>{{ enabledCount }}</strong> 个已启用</span>
-      <span class="sources-order-tip">使用上下箭头调整优先级，排序会立即保存。</span>
+      <span class="sources-order-tip">多个音乐源同时解析，优先播放最先返回的可用音源。</span>
     </section>
 
     <p v-if="!desktopAvailable" class="sources-banner sources-banner-info">

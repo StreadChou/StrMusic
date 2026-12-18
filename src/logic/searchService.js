@@ -1,18 +1,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { platformDefinitions } from "./platformRegistry";
-import { platformDisplayName } from "./settingsStore";
+export { searchPlatforms } from "./platformOptions";
 
 export const defaultSearchSource = "kw";
 export const defaultSearchType = "music";
-
-export const searchPlatforms = Object.freeze(platformDefinitions.map((platform) => (
-  Object.freeze({
-    id: platform.id,
-    get label() {
-      return platformDisplayName(platform.id);
-    },
-  })
-)));
 
 export async function searchMusic({
   query, page = 1, source = defaultSearchSource, searchType = defaultSearchType,

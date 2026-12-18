@@ -13,6 +13,7 @@
     "android:build": "node scripts/android.mjs build",
     "build": "tauri build",
     "build:web": "vite build",
+    "test:player": "node --test scripts/test-player.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

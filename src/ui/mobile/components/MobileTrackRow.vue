@@ -32,17 +32,6 @@ const playableTrack = computed(() => ({
     props.track.source_name || props.sourceName,
   ),
 }));
-const playableQueue = computed(() => props.queue.map((track) => {
-  const trackSource = track.source || resolvedSource.value;
-  return {
-    ...track,
-    ...(trackSource ? { source: trackSource } : {}),
-    source_name: platformDisplayName(
-      trackSource,
-      track.source_name || props.sourceName,
-    ),
-  };
-}));
 const isCurrent = computed(() => {
   const current = player.currentTrack;
   return Boolean(
@@ -66,11 +55,8 @@ const subtitle = computed(() => {
 });
 
 function play() {
-  if (playableQueue.value.length > 1) {
-    player.setQueue(playableQueue.value, { index: props.index, autoplay: true });
-    return;
-  }
-  player.play(playableTrack.value);
+  if (props.queue.length) player.playFromList(props.queue, props.index, props.source);
+  else player.play(playableTrack.value);
 }
 
 async function toggleLike() {

@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { usePlayerStore } from "../../../logic/playerStore";
 import { discoverPlaylists } from "../../../logic/playlistService";
-import { loadSearchCover, defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
+import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
+import { loadSearchCover } from "../../../logic/searchService";
 import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
@@ -42,7 +43,7 @@ const {
   selectedBoard,
   retryBoards,
   retryTracks,
-} = useRankings(() => defaultSearchSource);
+} = useRankings(() => defaultDiscoverySource);
 
 const clockText = computed(() => {
   const hour = String(now.value.getHours()).padStart(2, "0");
@@ -155,10 +156,8 @@ const pickItems = computed(() => {
 
 const likedCount = computed(() => Number(likedPlaylist.value?.trackCount) || 0);
 const customPlaylistCount = computed(() => playlists.value.length);
-const platformOnlineLabel = computed(() => `${searchPlatforms.length} 个平台已接入`);
-const chartSourceLabel = computed(
-  () => searchPlatforms.find((platform) => platform.id === defaultSearchSource)?.label || "平台榜单",
-);
+const platformOnlineLabel = computed(() => `${discoveryPlatforms.length} 个平台已接入`);
+const chartSourceLabel = computed(() => platformDisplayName(defaultDiscoverySource));
 const chartBoardName = computed(() => selectedBoard.value?.name || "实时热度");
 const chartTracks = computed(() => rankingTracks.value.slice(0, 5));
 const chartLoading = computed(() => boardLoading.value || trackLoading.value);
@@ -193,11 +192,7 @@ async function loadFeatured() {
   catalogLoading.value = true;
   catalogError.value = "";
   try {
-    const result = await discoverPlaylists({
-      source: defaultSearchSource,
-      sort: "hot",
-      page: 1,
-    });
+    const result = await discoverPlaylists();
     if (requestId !== catalogRequestId) return;
     catalog.value = result;
     const items = result.items || [];
@@ -247,19 +242,11 @@ function sourceNameFor(sourceId) {
   return platformDisplayName(sourceId, sourceId);
 }
 
-function playChartTrack(track) {
-  player.play({
-    ...track,
-    source: defaultSearchSource,
-    source_name: chartSourceLabel.value,
-  });
-}
-
 function isCurrentChartTrack(track) {
   const current = player.currentTrack;
   return Boolean(
     current
-    && current.source === defaultSearchSource
+    && current.source === defaultDiscoverySource
     && String(current.id) === String(track.id),
   );
 }
@@ -527,7 +514,7 @@ onBeforeUnmount(() => {
             class="home-chart-row"
             :class="{ 'is-current': isCurrentChartTrack(track) }"
             :aria-label="`播放 ${track.title}，${track.artist || '未知歌手'}`"
-            @click="playChartTrack(track)"
+            @click="player.playFromList(chartTracks, index, defaultDiscoverySource)"
           >
             <span class="chart-rank" :class="{ 'chart-rank--top': Number(track.rank) <= 3 }">
               <PlayingWave v-if="isCurrentChartTrack(track)" :playing="player.isPlaying" />

@@ -224,7 +224,7 @@ function openSearch(query, source = searchRoute.value.source || defaultSearchSou
 onMounted(() => {
   void loadFavoritePlaylists().catch(() => {});
   void userLibrary.loadUserLibrary().catch(() => {});
-  void discoverPlaylists({ source: "kw", sort: "hot", page: 1 }).catch((error) => {
+  void discoverPlaylists().catch((error) => {
     console.warn("歌单目录预加载失败", error);
   });
   syncRoute();

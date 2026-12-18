@@ -24,16 +24,13 @@ const favoriteLoading = ref(false);
 const favoriteError = ref("");
 const forkLoading = ref(false);
 const forkError = ref("");
-function toTrack(track) {
-  return { ...track, source: props.playlist.source, source_name: sourceLabel.value };
-}
 function playAll() {
-  if (tracks.value.length) player.setQueue(tracks.value.map(toTrack), { index: 0, autoplay: true });
+  if (tracks.value.length) player.setQueue(tracks.value, { source: props.playlist.source });
 }
 watch(
-  [tracks, sourceLabel],
+  [tracks, () => props.playlist.source],
   () => {
-    player.predictPlayback(tracks.value.map(toTrack), { count: 2 });
+    player.predictPlayback(tracks.value, { source: props.playlist.source });
   },
   { immediate: true },
 );

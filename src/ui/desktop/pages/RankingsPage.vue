@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
-import { defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
+import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
 import { usePlayerStore } from "../../../logic/playerStore";
 import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
@@ -10,7 +10,7 @@ import TrackTable from "../components/TrackTable.vue";
 
 const MAX_VIRTUAL_TRACKS = 1000;
 
-const source = ref(defaultSearchSource);
+const source = ref(defaultDiscoverySource);
 const player = usePlayerStore();
 const {
   boards,
@@ -61,17 +61,9 @@ function formatCompact(value) {
   return compactFormatter.format(Number(value) || 0);
 }
 
-function toTrack(track) {
-  return {
-    ...track,
-    source: source.value,
-    source_name: currentSourceLabel.value,
-  };
-}
-
 function playAll() {
   if (tracks.value.length) {
-    player.setQueue(tracks.value.map(toTrack), { index: 0, autoplay: true });
+    player.setQueue(tracks.value, { source: source.value });
   }
 }
 
@@ -92,7 +84,7 @@ function handleTrackScroll(details) {
       </div>
       <nav class="rankings-platforms" aria-label="榜单平台">
         <button
-          v-for="platform in searchPlatforms"
+          v-for="platform in discoveryPlatforms"
           :key="platform.id"
           type="button"
           :aria-pressed="source === platform.id"

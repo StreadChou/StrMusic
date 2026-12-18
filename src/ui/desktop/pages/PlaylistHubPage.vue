@@ -1,11 +1,11 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { playlistSources } from "../../../logic/playlistService";
+import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
 import { usePlaylistCatalog } from "../../../logic/usePlaylistCatalog";
 import SearchCover from "../components/SearchCover.vue";
 
 const emit = defineEmits(["open-playlist"]);
-const source = ref("kw");
+const source = ref(defaultDiscoverySource);
 const sort = ref("hot");
 const tag = ref("");
 const primaryFilter = ref("default");
@@ -18,7 +18,7 @@ const { page, loading, error, catalog, totalPages, changePage, retry } = usePlay
   () => tag.value,
 );
 
-const currentSource = computed(() => playlistSources.find((item) => item.id === source.value));
+const currentSource = computed(() => discoveryPlatforms.find((item) => item.id === source.value));
 const sortOptions = computed(() => catalog.value?.sorts || []);
 const primaryFilters = computed(() => [
   ...(catalog.value?.hot_tags?.length ? [{ id: "hot", name: "热门标签" }] : []),
@@ -101,7 +101,7 @@ function playCount(value) {
         <div class="playlist-filter-main">
           <label class="playlist-platform-picker">
             <select :value="source" aria-label="选择音乐平台" @change="chooseSource($event.target.value)">
-              <option v-for="item in playlistSources" :key="item.id" :value="item.id">{{ item.label }}</option>
+              <option v-for="item in discoveryPlatforms" :key="item.id" :value="item.id">{{ item.label }}</option>
             </select>
           </label>
           <nav class="playlist-primary-tabs" aria-label="歌单分类">

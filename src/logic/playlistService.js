@@ -1,13 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { platformDisplayName } from "./settingsStore";
-import { searchPlatforms } from "./searchService";
-
-export const playlistSources = searchPlatforms;
+import { defaultDiscoverySource } from "./platformOptions";
 
 const catalogCache = new Map();
 
 const browserPreviewCatalog = Object.freeze({
-  source: "kw",
   sorts: [{ id: "hot", name: "最热" }, { id: "new", name: "最新" }],
   hot_tags: [
     { id: "12-10000", name: "经典" },
@@ -23,12 +20,12 @@ const browserPreviewCatalog = Object.freeze({
     { name: "场景", tags: [{ id: "587-10000", name: "学习" }, { id: "64-10000", name: "夜店" }, { id: "10-10000", name: "运动" }] },
   ],
   items: [
-    { id: "9000001", title: "晚风里的华语精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 32, source: "kw", cover: null, play_count: "12.4万" },
-    { id: "9000002", title: "经典老歌 · 时光放映室", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 48, source: "kw", cover: null, play_count: "8.7万" },
-    { id: "9000003", title: "00后循环歌单", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 26, source: "kw", cover: null, play_count: "6.3万" },
-    { id: "9000004", title: "安静工作 BGM", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 40, source: "kw", cover: null, play_count: "4.8万" },
-    { id: "9000005", title: "英语流行精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 30, source: "kw", cover: null, play_count: "3.9万" },
-    { id: "9000006", title: "夜晚的轻柔旋律", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 36, source: "kw", cover: null, play_count: "2.1万" },
+    { id: "9000001", title: "晚风里的华语精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 32, cover: null, play_count: "12.4万" },
+    { id: "9000002", title: "经典老歌 · 时光放映室", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 48, cover: null, play_count: "8.7万" },
+    { id: "9000003", title: "00后循环歌单", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 26, cover: null, play_count: "6.3万" },
+    { id: "9000004", title: "安静工作 BGM", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 40, cover: null, play_count: "4.8万" },
+    { id: "9000005", title: "英语流行精选", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 30, cover: null, play_count: "3.9万" },
+    { id: "9000006", title: "夜晚的轻柔旋律", author: "StrMusic 预览", description: "浏览器调试预览歌单", song_count: 36, cover: null, play_count: "2.1万" },
   ],
   page: 1,
   page_size: 24,
@@ -36,7 +33,7 @@ const browserPreviewCatalog = Object.freeze({
   total_pages: 1,
 });
 
-export async function discoverPlaylists({ source = "kw", sort = "hot", tag = "", page = 1, pageSize = 24 } = {}) {
+export async function discoverPlaylists({ source = defaultDiscoverySource, sort = "hot", tag = "", page = 1, pageSize = 24 } = {}) {
   const key = JSON.stringify({ source, sort, tag, page, pageSize });
   if (catalogCache.has(key)) return catalogCache.get(key);
   if (!isTauri()) {

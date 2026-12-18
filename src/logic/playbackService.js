@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { DEFAULT_PLAYBACK_QUALITY_PRIORITY } from "./settingsService";
 
-function toPlaybackTrack(track) {
+export function toPlaybackTrack(track) {
   return {
     id: String(track.id),
     title: track.title,
@@ -12,8 +12,9 @@ function toPlaybackTrack(track) {
   };
 }
 
-export async function resolveMusicUrl(track, qualities = DEFAULT_PLAYBACK_QUALITY_PRIORITY) {
+export async function resolveMusicUrl(track, qualities = DEFAULT_PLAYBACK_QUALITY_PRIORITY, requestId) {
   const resolved = await invoke("resolve_music_url", {
+    requestId,
     request: resolveRequest(track, qualities),
   });
   return requireMediaUrl(resolved);
@@ -36,9 +37,15 @@ export async function confirmMusicUrlPlayback(sessionId) {
   await invoke("confirm_music_url_playback", { sessionId });
 }
 
-export async function cancelMusicUrlResolution(sessionId) {
-  if (!sessionId) return;
-  await invoke("cancel_music_url_resolution", { sessionId });
+export async function cancelMusicUrlResolution(sessionId, requestId) {
+  if (!sessionId && !requestId) return;
+  await invoke("cancel_music_url_resolution", { sessionId, requestId });
+}
+
+export async function closeMediaStream(mediaUrl) {
+  if (!mediaUrl || !isTauri()) return;
+  const token = mediaUrl.split("/").at(-1);
+  if (token) await invoke("close_media_stream", { token });
 }
 
 function requireMediaUrl(resolved) {

@@ -7,6 +7,7 @@ const props = defineProps({
   track: { type: Object, required: true },
   playing: { type: Boolean, default: false },
   loading: { type: Boolean, default: false },
+  error: { type: String, default: "" },
   positionSeconds: { type: Number, default: 0 },
   durationSeconds: { type: Number, default: 0 },
   hasPrevious: { type: Boolean, default: false },
@@ -73,7 +74,8 @@ const borderPath = computed(() => {
 });
 
 const statusLabel = computed(() => {
-  if (props.loading) return "正在缓冲";
+  if (props.error) return "播放失败 · 点击查看";
+  if (props.loading && props.playing) return "正在缓冲";
   return props.playing ? "正在播放" : "已暂停";
 });
 const progressPercent = computed(() => {
@@ -104,7 +106,7 @@ const progressPercent = computed(() => {
           <strong :title="track.title">{{ track.title }}</strong>
           <small :title="track.artist || '未知歌手'">{{ track.artist || "未知歌手" }}</small>
         </span>
-        <span class="mobile-now-bar-status"><i aria-hidden="true"></i>{{ statusLabel }}</span>
+        <span class="mobile-now-bar-status" :title="error" aria-live="polite"><i aria-hidden="true"></i>{{ statusLabel }}</span>
       </span>
     </button>
     <div class="mobile-now-bar-controls">
@@ -120,11 +122,11 @@ const progressPercent = computed(() => {
       <button
         type="button"
         class="mobile-now-bar-action mobile-now-bar-play"
-        :aria-label="loading ? '正在加载音频' : playing ? '暂停' : '继续播放'"
-        :aria-busy="loading"
+        :aria-label="error ? '重试播放' : playing ? '暂停' : '继续播放'"
+        :aria-busy="loading && playing"
         @click="emit('toggle-play')"
       >
-        <span v-if="loading" class="m-spinner"></span>
+        <span v-if="loading && playing" class="m-spinner"></span>
         <MobileIcon v-else :name="playing ? 'pause' : 'play'" />
       </button>
       <button

@@ -44,8 +44,8 @@ function isCurrentTrack(track) {
   return Boolean(current && source && String(current.id) === String(track.id) && current.source === source);
 }
 
-function playTrack(track) {
-  player.play(trackWithSource(track));
+function playTrack(index) {
+  player.playFromList(props.rows, index, props.source);
 }
 
 function isLiked(track) {
@@ -144,7 +144,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
             :key="trackKey(track, index)"
             class="track-table-row"
             :class="{ 'track-table-row--active': isCurrentTrack(track) }"
-            @click="playTrack(track)"
+            @click="playTrack(index)"
           >
             <td class="track-index-cell">
               <PlayingWave v-if="isCurrentTrack(track)" :playing="player.isPlaying" />
@@ -152,7 +152,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
             </td>
             <td>
               <div class="track-title-cell">
-                <button type="button" class="track-cover-button" :aria-label="`播放 ${track.title}`" @click.stop="playTrack(track)">
+                <button type="button" class="track-cover-button" :aria-label="`播放 ${track.title}`" @click.stop="playTrack(index)">
                   <SearchCover :cover="track.cover" />
                 </button>
                 <div class="track-title-copy">

@@ -257,7 +257,7 @@ function formatDate(seconds) {
       </div>
       <div v-else class="sources-banner sources-banner--muted">
         <MobileIcon name="source" />
-        <span>音乐源已参与手机端播放解析；后台播放、通知栏和系统音频焦点将在后续接入。</span>
+        <span>多个音乐源会同时解析，优先播放最先返回的可用音源。</span>
       </div>
 
       <div v-if="loading && !loaded" class="sources-loading">
@@ -329,7 +329,7 @@ function formatDate(seconds) {
       </div>
 
       <p class="sources-footnote">
-        启用后的音源按顺序参与播放解析。脚本必须通过 Rust 侧协议、大小与内容校验。
+        脚本必须通过 Rust 侧协议、大小与内容校验。
       </p>
     </div>
 

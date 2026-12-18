@@ -127,14 +127,7 @@ const subheaderTitle = computed(() => {
   if (isLocal.value) return "我的歌单";
   return "歌单";
 });
-const playbackTracks = computed(() => {
-  if (!isRemote.value) return tracks.value;
-  return tracks.value.map((track) => ({
-    ...track,
-    source: playlist.value.source,
-    source_name: sourceLabel.value,
-  }));
-});
+const playbackSource = computed(() => isRemote.value ? playlist.value.source : "");
 const canLoadMore = computed(
   () => isRemote.value && Boolean(nextPage.value) && !loading.value,
 );
@@ -179,8 +172,7 @@ function loadMore() {
 }
 
 function playAll() {
-  if (!playbackTracks.value.length) return;
-  player.setQueue(playbackTracks.value, { index: 0, autoplay: true });
+  if (tracks.value.length) player.setQueue(tracks.value, { source: playbackSource.value });
 }
 
 async function toggleFavorite() {
@@ -343,8 +335,8 @@ watch(
   { immediate: true },
 );
 
-watch(playbackTracks, (items) => {
-  player.predictPlayback(items, { count: 2 });
+watch([tracks, playbackSource], ([items, source]) => {
+  player.predictPlayback(items, { source });
 }, { immediate: true });
 
 onBeforeUnmount(() => player.clearPlaybackPrediction());

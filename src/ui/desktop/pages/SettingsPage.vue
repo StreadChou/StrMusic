@@ -13,6 +13,7 @@ import { usePlayerStore } from "../../../logic/playerStore";
 import { DEFAULT_MEDIA_DEVICE_ID } from "../../../logic/settingsService";
 import { useSettingsStore } from "../../../logic/settingsStore";
 import DesktopIcon from "../components/DesktopIcon.vue";
+import LibrarySyncPanel from "../../shared/LibrarySyncPanel.vue";
 
 const activeTab = ref("basic");
 const settings = useSettingsStore();
@@ -54,6 +55,7 @@ const tabs = [
     label: "播放设置",
     icon: "play",
   },
+  { id: "sync", label: "数据同步", icon: "repeat" },
 ];
 
 // 语言名称始终使用该语言自身书写，避免用户看不懂当前界面的语言。
@@ -901,6 +903,9 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
+        <div v-else-if="activeTab === 'sync'" class="settings-panel-body">
+          <LibrarySyncPanel />
+        </div>
         <div v-else class="settings-placeholder">
           <span class="settings-placeholder-mark"><DesktopIcon :name="currentTab.icon" /></span>
           <strong>{{ currentTab.label }}</strong>

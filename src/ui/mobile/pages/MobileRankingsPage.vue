@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
-import { defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
+import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
 import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
 import MobileAppHeader from "../components/MobileAppHeader.vue";
@@ -9,7 +9,7 @@ import MobileIcon from "../components/MobileIcon.vue";
 import MobileTrackRow from "../components/MobileTrackRow.vue";
 
 const emit = defineEmits(["search", "open-menu", "open-profile"]);
-const source = ref(defaultSearchSource);
+const source = ref(defaultDiscoverySource);
 const {
   boards,
   boardLoading,
@@ -57,7 +57,7 @@ function retryAll() {
 
       <div class="m-pill-row ranking-sources" aria-label="榜单平台">
         <button
-          v-for="platform in searchPlatforms"
+          v-for="platform in discoveryPlatforms"
           :key="platform.id"
           type="button"
           class="m-pill"

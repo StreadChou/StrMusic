@@ -166,6 +166,18 @@ export async function loadUserLibrary({ force = false } = {}) {
   return loadPromise;
 }
 
+export async function refreshSyncedLibrary() {
+  const cached = Object.keys(details.value).map(Number);
+  await loadUserLibrary({ force: true });
+  const available = new Set(playlists.value.map(item => item.id));
+  details.value = {};
+  for (const id of cached) {
+    if (id === likedPlaylist.value?.id || available.has(id)) {
+      await loadUserPlaylist(id, { force: true });
+    }
+  }
+}
+
 export async function loadUserPlaylist(id, { force = false } = {}) {
   const numericId = Number(id);
   if (!numericId) throw new Error("歌单编号无效");

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { playlistSources } from "../../../logic/playlistService";
+import { discoveryPlatforms } from "../../../logic/platformOptions";
 import { usePlaylistCatalog } from "../../../logic/usePlaylistCatalog";
 import MobileAppHeader from "../components/MobileAppHeader.vue";
 import MobileIcon from "../components/MobileIcon.vue";
@@ -34,7 +34,7 @@ const { page, loading, error, catalog, totalPages, changePage, retry } = usePlay
   () => tag.value,
 );
 
-const currentSource = computed(() => playlistSources.find((item) => item.id === source.value));
+const currentSource = computed(() => discoveryPlatforms.find((item) => item.id === source.value));
 const sortOptions = computed(() => catalogMeta.value?.sorts || []);
 const primaryFilters = computed(() => {
   const filters = [
@@ -226,7 +226,7 @@ onMounted(() => {
               @change="chooseSource($event.target.value)"
             >
               <option
-                v-for="platform in playlistSources"
+                v-for="platform in discoveryPlatforms"
                 :key="platform.id"
                 :value="platform.id"
               >{{ platform.label }}</option>

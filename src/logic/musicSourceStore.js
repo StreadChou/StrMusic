@@ -17,6 +17,7 @@ const loading = ref(false);
 const loaded = ref(false);
 const error = ref("");
 const mutating = ref(false);
+export const musicSourceRevision = ref(0);
 let loadingPromise = null;
 
 function messageOf(cause, fallback) {
@@ -60,7 +61,9 @@ async function mutate(action) {
   if (mutating.value) throw new Error("另一个音乐源操作正在进行，请稍候");
   mutating.value = true;
   try {
-    return await action();
+    const result = await action();
+    musicSourceRevision.value += 1;
+    return result;
   } finally {
     mutating.value = false;
   }

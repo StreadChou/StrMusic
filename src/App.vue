@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import DesktopApp from "./ui/desktop/DesktopApp.vue";
 import MobileApp from "./ui/mobile/MobileApp.vue";
+import { startLibrarySync } from "./logic/syncStore";
+
+let stopLibrarySync;
 
 const compactQuery = window.matchMedia("(max-width: 760px)");
 const compactViewport = ref(compactQuery.matches);
@@ -16,10 +19,12 @@ function updateViewport(event) {
 }
 
 onMounted(() => {
+  stopLibrarySync = startLibrarySync();
   compactQuery.addEventListener?.("change", updateViewport);
 });
 
 onBeforeUnmount(() => {
+  stopLibrarySync?.();
   compactQuery.removeEventListener?.("change", updateViewport);
 });
 </script>

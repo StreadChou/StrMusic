@@ -6,7 +6,7 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 
 前端负责界面、播放状态和用户交互；Rust/Tauri 侧负责文件系统访问、媒体扫描、持久化及平台相关能力。涉及系统 API 的功能应优先放在 Rust 侧，通过明确的 Tauri command 暴露给前端。
 
-当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索、歌单目录、动态排行榜和自定义音乐源播放地址解析。桌面端与手机端使用各自独立的 UI，共享 `src/logic/` 中的状态和用例。手机端已支持前台音频播放和自定义音乐源解析；通知栏、后台播放与系统音频焦点尚未接入。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
+当前仓库已完成 Tauri v2、Vue 3、Quasar UMD 与 Vite 的应用骨架初始化，并已接入由 Rust 主进程负责的音乐平台搜索、歌单目录、动态排行榜和自定义音乐源播放地址解析。桌面端与手机端使用各自独立的 UI，共享 `src/logic/` 中的状态和用例。Android 已接入原生后台播放、媒体通知与系统音频焦点。涉及运行脚本、目录结构或依赖变更时，需要同步更新本文档，保持命令和路径准确。
 
 ## 技术栈
 
@@ -15,6 +15,8 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 - 前端框架：Vue 3
 - UI 组件库：Quasar 2，以 UMD 版本接入
 - 前端构建工具：Vite
+- 音乐库同步复用 `reqwest`、`flate2` 和 `serde_json`，由 `quick-xml` 解析协议响应，`rusty-s3` 生成签名，`uuid` 生成版本号，`ring` 做完整性校验和本机凭据加密。同步配置二维码由 `qrcodegen` 本地生成，Android 扫码使用 ZXing，iOS 扫码使用 AVFoundation。
+- 同步配置迁移由 Rust 使用 `tauri-plugin-dialog` 调用系统文件选择器，`tauri-plugin-fs` 读写选中的文件并兼容移动端 URI。
 - 自定义音乐源运行时：QuickJS（`rquickjs`，桌面端与 Android；Android 构建通过 NDK bindgen）
 - 包管理器：跟随仓库现有的 lockfile；不要在同一个仓库混用 npm、pnpm、yarn
 
@@ -27,20 +29,31 @@ Quasar 使用 UMD 资源方式加载，不引入 Quasar CLI 或 `@quasar/vite-pl
 ```text
 src/                     Vue 界面、Quasar 加载入口与全局样式
 src/logic/               跨平台搜索等渲染进程逻辑与服务封装
+src/ui/shared/           数据同步面板等跨端共用的界面组件
+src/ui/shared/SyncConfigTransfer.vue  同步配置导入与导出表单
+src/ui/shared/WebdavDirectoryPicker.vue  WebDAV 目录浏览与新建文件夹表单
 src/ui/desktop/pages/    桌面端主页、搜索页与歌单详情页
 src/ui/mobile/pages/     手机端首页、歌单、排行榜、搜索、我的、歌单详情与设置页
 src/ui/mobile/components/ 手机端导航、播放器、歌单、弹层与通用交互组件
 src-tauri/               Rust 后端、Tauri 配置和平台工程
 src-tauri/src/MusicSourceAdapter/  音乐源中转层、命令、模型及平台适配器
 src-tauri/src/playback/       音乐源 QuickJS 运行时、播放地址解析与媒体代理
+src-tauri/gen/android/app/src/main/java/com/stread/strmusic/  Android 播放服务与 Tauri 插件
 src-tauri/src/storage/         SQLite、文件存储、迁移和本地用户数据命令
+src-tauri/src/storage/database/library_sync.rs  歌单快照导入导出、同步基准与本地恢复
+src-tauri/src/sync/            版本图、三方合并、压缩存档与凭据保护
+src-tauri/src/sync/transfer.rs  同步配置明文 JSON 导出与批量导入
+src-tauri/src/sync/transfer/qr.rs  同步配置二维码生成与移动端扫码导入
+src-tauri/ios-scanner/         iOS 原生二维码扫描插件
+src-tauri/src/sync/remote/     WebDAV 目录操作与 S3 适配器
 src-tauri/src/           命令、服务、状态与平台适配代码
 src-tauri/src/desktop.rs  桌面托盘、主窗口生命周期与透明窗口配置
 src-tauri/tauri.mobile-preview.conf.json  桌面小窗预览手机尺寸界面的 Tauri 配置
 src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
 public/                  静态资源与 favicon
-scripts/                 Android 构建包装与发布版本同步脚本
+docs/sync.md             音乐库同步配置指南，应用链接指向 GitHub docs-sync 分支
+scripts/                 Android 构建包装、发布版本同步与播放回归测试
 .github/workflows/       GitHub Actions 打包与发布流程
 .github/release-notes.md Release 正文模板
 artifacts/android/       Android 构建产物（已忽略，不提交）
@@ -72,6 +85,9 @@ pnpm tauri build
 # 仅构建前端资源
 pnpm build:web
 
+# 前端播放回归测试（Node.js 22.15+，使用 node:test）
+pnpm test:player
+
 # 移动端初始化
 pnpm tauri android init
 pnpm tauri ios init
@@ -87,24 +103,34 @@ pnpm android:build --debug --target aarch64 --apk
 # Rust 格式与静态检查
 cargo fmt --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --lib sync::
 
 # 发布：推送版本标签后由 GitHub Actions 自动打包、创建 draft、上传资产并发布
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-当前尚未配置前端 lint 或测试脚本；新增测试工具时应同步补充脚本和本文档。提交前至少运行与改动直接相关的检查；前端改动运行 `pnpm build:web`，涉及 Tauri 完整构建时运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。
+提交前至少运行与改动直接相关的检查。前端改动运行 `pnpm build:web`，播放逻辑改动再运行 `pnpm test:player`，涉及 Tauri 完整构建时运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。Android 工程已纳入版本控制，日常构建直接使用 `pnpm android:build`。Gradle 从 `src-tauri/icons/android/` 读取各密度图标、圆形和自适应图标，避免在 `app/src/main/res` 重复定义启动图标。
 
 发布工作流 `.github/workflows/release.yml` 以标签为唯一版本来源。`prepare` 任务会校验标签并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 同步为标签的基础版本（`v1.2.3-beta.1` 构建为 `1.2.3`，预发布状态只体现在 Release），创建或复用 draft Release；各平台按 Release ID 上传，资产校验通过后自动发布。任一平台失败时保留 draft，重跑同一标签继续。桌面端固定未签名；Android APK 仍必须签名，未配置持久 keystore 时使用一次性测试证书。
 
 ## 架构约定
+
+- 音乐库同步由 `src/logic/syncStore.js` 调度。`main` 窗口通过 `library_sync_status`、`browse_webdav_directory`、`configure_library_sync`、`run_library_sync`、`restore_library_backup` 管理同步。网络访问、目录校验、凭据与存档处理留在 Rust，凭据默认仅在本次会话使用，用户设置本机口令后才加密持久化。
+- 同步配置迁移仅向 `main` 开放明文 JSON 文件及二维码导入导出命令。文件格式为 `StrMusic.sync-config` v1，每份最多 1 MiB、32 个同步源。二维码在 Rust 本机生成，UTF-8 数据最多 2952 字节；较密时建议文件导出，超出容量时不生成二维码并提示使用文件。Android 使用 ZXing，iOS 使用 AVFoundation；相机仅在用户点击扫码导入后请求。导出仅包含所选已解锁源的类型、必要连接参数和明文授权凭据，界面须提示请勿随意分享或发送。导入时校验整批数据，跳过重复项，在同一事务中新建配置。本机口令不会导出，仅用于本设备的凭据保护。新源首次同步由用户手动启动。
+- 音乐库同步仅提供 WebDAV 和 S3。OpenList 使用 WebDAV。`browse_webdav_directory` 通过 `PROPFIND` 只读列出子目录。WebDAV 的 `folder` 以 `/` 开头，表示相对于服务地址的目标目录，`/` 表示直接使用服务地址，空值兼容旧版的 `StrMusic-v1` 子目录。只有新增配置时显式指定 `createFolder` 才能创建文件夹。S3 的 `folder` 为对象前缀。同步界面仅允许打开 GitHub 配置指南的固定地址。
+- `0002_library_sync.sql` 为已有歌单分配稳定 `sync_id`。系统歌单使用 `liked`，指定歌曲封面通过平台和歌曲编号映射。同步仅导出音乐库数据。云端按版本独立写入快照及封面，校验后发布 `.commit`。本地提交前复查用户修改，在同一事务内保存恢复点、应用合并结果和更新基准。首次双端都有内容、版本分叉、冲突和大批量删除需要用户确认。
 
 - 保持前端 UI、播放器状态、媒体访问和系统集成之间的边界清晰。
 - 前端按“渲染进程逻辑层 / 渲染进程 UI 层”分层：`src/logic/` 只放跨平台可复用的状态、领域模型和用例；`src/ui/desktop/` 与 `src/ui/mobile/` 分别承载平台专属布局、样式和交互，二者不得互相依赖。UI 可以通过逻辑层公开的接口复用播放、队列和导航能力，但不能直接修改另一平台 UI 的组件状态。
 - 桌面壳层由左侧导航、可伸缩内容区和条件渲染的底部播放器组成；底部播放器仅在逻辑层存在当前曲目时挂载，不能使用固定定位或为不存在的播放器预留空白。
 - 手机壳层使用底部四栏主导航（首页、歌单、排行榜、我的）和可展开的全屏播放页。存在当前曲目时，导航栏上方显示正在播放条，包含封面、同行排列的歌名与歌手、播放状态和进度，右侧提供上一首、播放暂停、下一首和播放列表操作，点击歌曲信息进入全屏播放页；全屏播放页打开时隐藏导航与播放条。除全屏播放页外所有页面常驻底部导航，并为播放条、导航栏和安全区预留滚动空间。“我的”页顶部使用「我的喜欢 / 我的歌单 / 收藏的歌单」三个集合分区，默认直接展示全部喜欢歌曲，自建歌单与收藏歌单以歌单列表展示；点击右侧搜索按钮时，header 通过动画切换为搜索框并自动聚焦，提交非空关键词后进入搜索结果页。歌单广场将平台收进一级分类行最左侧的下拉选择，一级分类直接加载歌单列表；一级分类包含二级菜单时，先在歌单区域平铺展示全部二级标签，选择标签后整组标签收缩到一级分类下方并加载对应歌单。从“我的”或歌单广场进入歌单详情再返回时，由 `mobilePageState.js` 保留当前分区、筛选条件、已展示列表和滚动位置。首页、歌单、排行榜等页面继续使用统一搜索式 header：左侧菜单、中间搜索框、右侧个人入口；搜索框聚焦后右侧切换为搜索按钮。header 背景延伸进系统状态栏，内容纵向滚动后进一步加深并吸顶。全屏播放页顶部展示歌曲名、歌手和专辑，右上角显示实际音频源与音质；封面下方按剩余空间自适应显示同步歌词，进度条上方提供播放队列、喜欢和歌词/封面切换，底部保留进度拖动、随机/循环和播放控制，不显示音量控制。
 - 手机端歌单详情统一使用 `#/playlist/remote/<平台>/<编号>`（歌单广场与收藏歌单）、`#/playlist/local/<歌单编号>`（自建歌单）和 `#/playlist/liked`（我喜欢的音乐），由 `MobilePlaylistDetailPage` 统一渲染自适应封面、歌单信息和曲目列表。公开歌单保留收藏与 Fork，自建/喜欢歌单保留封面操作，自建歌单额外保留编辑与删除；旧 `#/playlist/<平台>/<编号>`、`#/library/playlist/<编号>` 和 `#/library/liked` 仅作兼容解析。
-- 手机端入口支持 `?ui=mobile`、移动端 User-Agent 和 `max-width: 760px` 自动切换；`pnpm dev-m` 通过 `tauri.mobile-preview.conf.json` 仅调整桌面预览窗口尺寸，不改变正式桌面端窗口配置。手机端当前使用 WebView `Audio` 完成前台播放；通知栏、后台播放和系统音频焦点等能力需在后续原生播放服务中实现。
+- 手机端入口支持 `?ui=mobile`、移动端 User-Agent 和 `max-width: 760px` 自动切换。`pnpm dev-m` 通过 `tauri.mobile-preview.conf.json` 仅调整桌面预览窗口尺寸。桌面与预览使用 WebView `Audio`。音频后端由运行平台决定，与 UI 布局无关。
+- `src/logic/mediaSession.js` 将系统媒体指令转给 `playerStore`。桌面主窗口通过 `desktop-playback` capability 的 `update_now_playing` 命令发布状态，`playback/now_playing.rs` 通过 `playwire` 接入 macOS Now Playing、Windows SMTC 和 Linux MPRIS，清空队列时释放会话。封面仅传已校验的图片数据。浏览器预览使用 Web Media Session API。
+- `playback/stream.rs` 按需读取音频，复用 HTTP 连接和有限的内存缓冲，远距离跳转依赖音源支持 Range。WebView 使用短期 token 分段请求，主窗口通过 `close_media_stream` 按 token 释放旧流。Android `AudioStream.kt` 通过 `jni` 和 `playback/android_reader.rs` 将 `MediaDataSource` 的读取请求交给同一 Rust 读取器。解码器只持有当前流编号，切换或停止时中断等待中的读取。
+- 点歌调用 `playerStore.playFromList`，以当前列表为队列，同曲继续原进度。Android 由 `src/logic/androidPlayback.js` 串行发出控制命令，`playback/android.rs` 维护已校验队列镜像，复用音乐源解析、预取和短期媒体 token。后台曲终、系统上下曲、暂停恢复、音频焦点和耳机断开处理由 `PlaybackService` 负责，通过带队列版本、指令序号和事件序号的快照同步到前端。播放确认、失败换源与取消必须在 WebView 挂起时继续工作。
+- Android `android-playback` capability 仅授权主窗口调用 `android_playback` 和 `android_predict`。非导出的 `mediaPlayback` 服务使用 `FOREGROUND_SERVICE` 和 `FOREGROUND_SERVICE_MEDIA_PLAYBACK` 发布系统媒体会话和通知，`WAKE_LOCK` 用于按防休眠设置保持 CPU 唤醒。Android 输出设备与声道由系统管理。验证时用至少三首歌测试退后台、锁屏自动切歌、系统控制、回到前台同步、连续切歌和停止清理。
 - 手机端 WebView 必须禁用双指缩放、双击缩放和 WebView 内置缩放控件：Android 在 `MainActivity.onWebViewCreate` 中关闭缩放，前端同时固定 viewport 并使用 `touch-action` 和触摸手势守卫覆盖其他 WebView 环境；不得因此禁用页面正常的纵向与横向滚动。
 - 桌面端 Tauri 窗口关闭系统装饰（`decorations: false`），窗口控制按钮和拖动区域由桌面 UI 自己提供；可拖动区域使用 `data-tauri-drag-region`，必须避开按钮、输入框等交互元素。关闭、最小化和最大化按钮支持 `windows` / `macos` 两套样式，样式保存在 `app_settings`；未保存时 macOS 使用 macOS 样式，其他系统使用 Windows 样式。
 - 桌面端使用 Tauri 的 `tray-icon` feature。关闭主窗口只隐藏、不销毁 WebView；从托盘恢复原窗口或明确退出。窗口控制权限由 `desktop-window` capability 仅授予桌面 `main` 窗口，托盘不向前端开放。普通窗口在透明背景上裁出圆角，最大化或全屏时取消裁切。
@@ -115,6 +141,7 @@ git push origin v0.1.0
 - Android WebView 对 Wry 的 `*.localhost` 自定义协议仍会读取应用级 `usesCleartextTraffic`，因此 release 构建必须打开该开关，域名级 network-security-config 不能替代这一行为。网络安全配置仍需保持默认禁止明文流量，只对 `strmusic-media.localhost` 放行，并依靠 CSP 的 `media-src` 白名单限制 WebView 可加载的 HTTP 媒体地址；普通外网请求继续由 Rust HTTP 客户端处理。
 - 播放队列、当前曲目、播放/暂停、进度、循环、随机和音量由 `src/logic/playerStore.js` 统一维护；UI 只调用 store 方法，不直接维护第二份播放状态。音频加载与切歌使用 generation 标记避免快速操作产生竞态。当前曲目解析成功后应优先预取下一首、再预取上一首，列表循环时支持首尾相邻；切到下一首时应保留未失败的当前地址供上一曲复用。预取地址在缓存前必须由 Rust 侧做受控 Range 探测，验证 HTTP 状态、大小、音频 MIME 和常见文件头；不可播放时继续尝试该音源的其他音质及后续音源，不能把坏地址写入预取缓存。歌单详情页停留后应静默预测「播放全部」并优先预热前两首，离开页面必须撤销预测。预取缓存必须有界（最多 4 项），并在停止播放、队列变化和音质优先级变化时清理失效项；随机播放不预取。预取不能创建额外解析会话，切歌或离页后的旧预取结果必须丢弃。播放设置中的防休眠、音质优先级、最大声道数和音频输出设备同样由逻辑层应用；音质优先顺序默认 `320k → 128k → flac → flac24bit`，防休眠通过 Rust 命令和 `keepawake` 系统断言管理，音频输出设备能力依赖当前 WebView 的 `setSinkId` 支持。
 - 音乐平台搜索请求和响应解析放在 Rust 主进程；外部命令只能调用 `src-tauri/src/MusicSourceAdapter` 中的中转接口，由中转层归一化请求并选择 `platforms/<platform>/` 下的具体适配器。各平台通过 `MusicSourceAdapter` trait 适配到统一搜索结果，前端只负责搜索输入、路由、结果展示和分页。
+- 歌单广场和排行榜共用 `src/logic/platformOptions.js` 中的 `discoveryPlatforms`，按 `wy → kg → tx → kw → mg` 展示。两端首页精选歌单、榜单和桌面歌单预加载都取首个平台作为默认数据源。
 - 排行榜目录与曲目同样由 Rust 主进程按平台动态获取，前端不得写死榜单 ID 或复用其他平台的榜单目录。榜单 ID、页码、页大小和曲目总量上限由中转层校验；曲目页使用固定行高虚拟滚动，并以平台总曲目数预先撑满滚动区域；用户首次滚动后通过 `load_all_ranking_tracks` 在后台一次性加载剩余曲目，不再使用「加载更多」。榜单选择和加载状态只保留在渲染进程内存中，不写入数据库。
 - 搜索适配器使用 Rust `reqwest`，每次只查询选中的平台。封面通过 `load_search_cover` 在 Rust 侧按需加载，只允许已知的图片域名，响应经过类型和大小校验后用 `base64` 返回，不向 WebView 开放通用网络权限。
 - 酷我歌单接口可能返回带单引号的对象文本，由 Rust 的 `json5` 依赖解析；其他搜索接口保持严格 JSON 解析。

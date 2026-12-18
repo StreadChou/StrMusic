@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { defaultDiscoverySource } from "./platformOptions";
 import { platformDisplayName } from "./settingsStore";
 
 const previewBoardNames = Object.freeze({
@@ -29,7 +30,7 @@ function platformName(source) {
 }
 
 function previewBoards(source) {
-  return (previewBoardNames[source] || previewBoardNames.kw).map((name, index) => ({
+  return (previewBoardNames[source] || previewBoardNames[defaultDiscoverySource]).map((name, index) => ({
     id: String(910001 + index),
     name,
     description: "浏览器调试预览榜单，真实数据由各音乐平台动态提供。",
@@ -52,7 +53,7 @@ function previewTracks(source, boardId) {
   }));
 }
 
-export async function listRankingBoards({ source = "kw" } = {}) {
+export async function listRankingBoards({ source = defaultDiscoverySource } = {}) {
   if (!isTauri()) {
     return {
       source,
@@ -64,7 +65,7 @@ export async function listRankingBoards({ source = "kw" } = {}) {
 }
 
 export async function loadRankingTracks({
-  source = "kw",
+  source = defaultDiscoverySource,
   boardId,
   page = 1,
   pageSize = 60,
@@ -93,7 +94,7 @@ export async function loadRankingTracks({
   });
 }
 
-export async function loadAllRankingTracks({ source = "kw", boardId } = {}) {
+export async function loadAllRankingTracks({ source = defaultDiscoverySource, boardId } = {}) {
   if (!boardId) throw new Error("未选择榜单");
   if (!isTauri()) {
     const tracks = previewTracks(source, boardId);

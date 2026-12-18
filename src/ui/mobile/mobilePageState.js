@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { defaultDiscoverySource } from "../../logic/platformOptions";
 
 export const profilePageState = {
   activeSection: ref("liked"),
@@ -6,7 +7,7 @@ export const profilePageState = {
 };
 
 export const discoverPageState = {
-  source: ref("kw"),
+  source: ref(defaultDiscoverySource),
   sort: ref("hot"),
   tag: ref(""),
   primaryFilter: ref("default"),

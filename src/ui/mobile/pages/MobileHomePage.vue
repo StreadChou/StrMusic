@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { defaultSearchSource, searchPlatforms } from "../../../logic/searchService";
+import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
 import { discoverPlaylists } from "../../../logic/playlistService";
 import { useRankings } from "../../../logic/useRankings";
 import { useUserLibrary } from "../../../logic/userLibraryStore";
@@ -46,7 +46,7 @@ const {
   selectedBoard,
   retryBoards,
   retryTracks,
-} = useRankings(() => defaultSearchSource);
+} = useRankings(() => defaultDiscoverySource);
 
 const issueLabel = computed(() => {
   const today = new Date();
@@ -75,8 +75,8 @@ const continueItems = computed(() => [
 const chartTracks = computed(() => rankingTracks.value.slice(0, 4));
 const chartLoading = computed(() => boardLoading.value || trackLoading.value);
 const chartError = computed(() => boardError.value || trackError.value);
-const chartSource = computed(() => platformDisplayName(defaultSearchSource, defaultSearchSource));
-const platformLabel = computed(() => `${searchPlatforms.length} 个音乐平台在线`);
+const chartSource = computed(() => platformDisplayName(defaultDiscoverySource));
+const platformLabel = computed(() => `${discoveryPlatforms.length} 个音乐平台在线`);
 const libraryCount = computed(() => Number(likedPlaylist.value?.trackCount) || 0);
 
 const exploreLinks = computed(() => [
@@ -91,11 +91,7 @@ async function loadFeatured() {
   catalogLoading.value = true;
   catalogError.value = "";
   try {
-    const result = await discoverPlaylists({
-      source: defaultSearchSource,
-      sort: "hot",
-      page: 1,
-    });
+    const result = await discoverPlaylists();
     if (requestId !== catalogRequestId) return;
     catalog.value = result;
     const items = result.items || [];
@@ -257,7 +253,7 @@ onBeforeUnmount(() => {
               :key="track.id || index"
               :track="track"
               :index="index"
-              :source="defaultSearchSource"
+              :source="defaultDiscoverySource"
               :source-name="chartSource"
               :rank="Number(track.rank) || index + 1"
               :emphasize-top="3"
