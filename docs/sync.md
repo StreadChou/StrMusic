@@ -10,11 +10,11 @@ StrMusic 在设备上读取 SQLite、合并音乐库，把压缩快照写入你�
 | --- | --- | --- |
 | 开通 WebDAV 的网盘，如坚果云、123 云盘 | 通用协议 → WebDAV | HTTPS 目录、用户名、应用密码 |
 | 自己的 S3 兼容存储桶 | 通用协议 → S3 协议 | Endpoint、存储桶、区域、访问密钥 |
-| 已运行 OpenList，挂载了夸克等网盘 | 网盘 → 对应网盘 → 已有 OpenList | OpenList 的 WebDAV 目录与账号 |
+| 已通过 OpenList 挂载夸克网盘 | 网盘 → 夸克网盘 | OpenList 地址、挂载路径和 WebDAV 账号 |
+| 已通过 OpenList 挂载百度、123 或阿里云盘 | 网盘 → 对应网盘 → 已有 OpenList | OpenList 的 WebDAV 目录与账号 |
 | 自己的百度网盘开放平台应用 | 网盘 → 百度网盘 → 设备码授权 | App Key、Secret Key、应用目录 |
 | 自己的 123 云盘开发者账号 | 网盘 → 123 云盘 → 个人开发者 | Client ID、Client Secret、文件夹 ID |
 | 已有百度、123 或阿里云盘访问令牌 | 网盘 → 对应网盘 → Access Token | 当前有效的访问令牌、目录路径或 ID |
-| 已获夸克 Open 应用权限 | 网盘 → 夸克网盘 → 夸克 Open | 应用 ID、Sign Key、Access Token、文件夹 ID |
 
 如果只想使用现有网盘账号，优先看该账号是否已开通 WebDAV。使用已有 OpenList 的设备需能在同步时访问该实例。网盘直连需要对应平台签发的凭据。
 
@@ -35,11 +35,12 @@ StrMusic 在设备上读取 SQLite、合并音乐库，把压缩快照写入你�
 
 当前版本要求使用有效证书的公网 HTTPS 地址，直接填写本机或私网 IP 会被拒绝。填写已有的父目录，StrMusic 会在其下创建 `StrMusic-v1` 子目录。请给该账号列目录、创建目录、读取和写入文件的权限。
 
-### 以夸克网盘为例使用已有 OpenList
+### 夸克网盘通过已有 OpenList 同步
 
-1. 确认自己的 OpenList 已运行，并能在目标挂载目录上传与下载小文件。为该目录分配有 WebDAV 读写权限的专用账号。将对应存储的 WebDAV 策略设为「本地代理」，使 OpenList 直接返回文件内容。
-2. 在 StrMusic 选「网盘 → 夸克网盘 → 已有 OpenList」。若实例根地址为 `https://files.example.com`，该账号能看到的挂载路径为 `/Quark/Sync/`，则 WebDAV 地址填 `https://files.example.com/dav/Quark/Sync/`。将示例域名和路径换成自己的实际值。
-3. 填写 OpenList 的用户名和密码。此方式的授权由 OpenList 管理，StrMusic 将连接保存为 WebDAV。百度、123 和阿里云盘也可以使用此入口。
+1. 在 OpenList 的夸克存储设置中确认「根文件夹 ID」。`0` 表示网盘根目录，指定目录的 ID 会将挂载范围限定到该目录。把 WebDAV 策略设为「本地代理」，为同步账号授予目标目录的读写权限。
+2. 在 StrMusic 选择「网盘 → 夸克网盘」。将「OpenList 地址」填为实例地址，例如 `https://files.example.com`。「挂载路径」填该账号可见的目录，例如 `/Quark/Sync/`。如果账号根目录就是目标目录，填 `/`。
+3. 也可以直接在地址栏填写 `https://files.example.com/dav/Quark/Sync/`，此时将挂载路径留空。以上两种填法都会显示存档目录 `/dav/Quark/Sync/StrMusic-v1/`。
+4. 核对存档目录，填写 OpenList 用户名和密码，点击「验证并保存」。StrMusic 将连接保存为 WebDAV。旧版夸克 Open 同步源可在原记录中继续同步和更新授权。
 
 OpenList 需要在同步时保持在线。部分驱动允许使用在线授权或刷新服务，相关数据流取决于实例配置。对授权中转有要求时，请核对所用驱动和实例设置。[OpenList WebDAV](https://doc.oplist.org/guide/advanced/webdav) · [WebDAV 策略](https://doc.oplist.org/guide/drivers/common) · [夸克驱动说明](https://doc.oplist.org/guide/drivers/quark)
 
@@ -61,10 +62,6 @@ OpenList 需要在同步时保持在线。部分驱动允许使用在线授权�
 ### 阿里云盘
 
 填写自有授权应用签发的 Access Token 和默认盘的文件夹 ID，根目录为 `root`。应用应具备读取用户盘信息、列举、上传和下载所需权限。当前界面采用手动更新令牌的方式。[阿里云盘开放平台](https://www.alipan.com/developer/f) · [公开客户端授权文档](https://www.yuque.com/aliyundrive/zpfszx/eam8ls1lmawwwksv)
-
-### 夸克 Open
-
-已有对应开放接口权限时，填写同一应用的应用 ID、Sign Key、该应用签发的 Access Token 和文件夹 ID，根目录为 `0`。应用 ID 标识获授权的应用，和个人网盘账号是两个不同的字段。仅有普通夸克账号且已经挂载到 OpenList 时，使用上面的「已有 OpenList」入口。
 
 ## S3 协议
 
