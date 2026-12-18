@@ -9,10 +9,12 @@ mod playback;
 mod playback_quality;
 mod storage;
 mod sync;
+mod update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .manage(update::UpdateManager::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -32,6 +34,9 @@ pub fn run() {
             storage::command::remove_favorite_playlist,
             app_settings::get_app_settings,
             app_settings::update_app_settings,
+            update::check_app_update,
+            update::download_app_update,
+            update::cancel_app_update,
             app_settings::set_status_bar_lyric,
             storage::command::get_user_library,
             sync::library_sync_status,

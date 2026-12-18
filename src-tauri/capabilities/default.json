@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window capabilities for playback, local data, settings, library sync, JSON transfers through native file pickers, sync QR display, LX Music sources, the sync guide and WebDAV directory selection",
+  "description": "Main window capabilities for playback, local data, settings, StrMusic release checks and verified installer downloads via native save dialogs, library sync, JSON transfers through native file pickers, sync QR display, LX Music sources, the sync guide and WebDAV directory selection",
   "windows": [
     "main"
   ],
@@ -22,6 +22,9 @@
     "allow-remove-favorite-playlist",
     "allow-get-app-settings",
     "allow-update-app-settings",
+    "allow-check-app-update",
+    "allow-download-app-update",
+    "allow-cancel-app-update",
     "allow-set-status-bar-lyric",
     "allow-get-user-library",
     "allow-library-sync-status",
@@ -64,6 +67,9 @@
         },
         {
           "url": "https://github.com/StreadChou/StrMusic/blob/docs-sync/docs/sync.md"
+        },
+        {
+          "url": "https://github.com/StreadChou/StrMusic/releases/latest"
         }
       ]
     }
