@@ -97,6 +97,7 @@ struct PendingRequest {
 }
 
 struct ResolutionSession {
+    request_id: Option<u64>,
     receiver: MusicResolutionReceiver,
     cancel: oneshot::Sender<()>,
 }
@@ -105,6 +106,7 @@ struct ResolutionSession {
 struct ResolutionState {
     current: Option<(String, ResolutionSession)>,
     sequence: u64,
+    latest_request: u64,
 }
 
 #[derive(Default)]
@@ -378,26 +380,68 @@ impl PlaybackRuntime {
         self.media.register(url)
     }
 
-    pub fn media_target(&self, token: &str) -> Option<String> {
-        self.media.target(token)
+    pub(in crate::playback) fn close_media_stream(&self, token: Option<&str>) {
+        self.media.close_stream(token);
+    }
+
+    pub(in crate::playback) fn media_stream(
+        &self,
+        token: &str,
+    ) -> Option<Arc<super::super::stream::MediaStream>> {
+        self.media.stream(token)
     }
 
     pub fn start_resolution_session(
         &self,
         receiver: MusicResolutionReceiver,
         cancel: oneshot::Sender<()>,
+        request_id: Option<u64>,
     ) -> Result<String, String> {
         let mut state = self
             .resolution
             .lock()
             .map_err(|_| "播放解析会话状态已损坏".to_owned())?;
+        if let Some(id) = request_id {
+            if id <= state.latest_request || id > 9_007_199_254_740_991 {
+                return Err("播放请求已失效".to_owned());
+            }
+            state.latest_request = id;
+        }
         if let Some((_, previous)) = state.current.take() {
             let _ = previous.cancel.send(());
         }
         state.sequence = state.sequence.wrapping_add(1);
         let session_id = format!("resolution-{:x}-{}", timestamp_millis(), state.sequence);
-        state.current = Some((session_id.clone(), ResolutionSession { receiver, cancel }));
+        state.current = Some((
+            session_id.clone(),
+            ResolutionSession {
+                request_id,
+                receiver,
+                cancel,
+            },
+        ));
         Ok(session_id)
+    }
+
+    // The WebView can switch tracks before the first candidate and its session ID arrive.
+    pub fn cancel_request(&self, request_id: u64) -> Result<(), String> {
+        if !(1..=9_007_199_254_740_991).contains(&request_id) {
+            return Err("播放请求编号无效".to_owned());
+        }
+        let mut state = self
+            .resolution
+            .lock()
+            .map_err(|_| "播放解析会话状态已损坏".to_owned())?;
+        state.latest_request = state.latest_request.max(request_id);
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|(_, session)| session.request_id == Some(request_id))
+            && let Some((_, session)) = state.current.take()
+        {
+            let _ = session.cancel.send(());
+        }
+        Ok(())
     }
 
     pub fn resolution_receiver(&self, session_id: &str) -> Result<MusicResolutionReceiver, String> {
@@ -1876,20 +1920,33 @@ mod tests {
         let first_receiver = Arc::new(AsyncMutex::new(first_receiver));
         let (first_cancel, mut first_cancelled) = oneshot::channel();
         let first_id = runtime
-            .start_resolution_session(first_receiver, first_cancel)
+            .start_resolution_session(first_receiver, first_cancel, Some(1))
             .expect("start first session");
 
         let (_second_sender, second_receiver) = mpsc::channel(1);
         let second_receiver = Arc::new(AsyncMutex::new(second_receiver));
         let (second_cancel, _second_cancelled) = oneshot::channel();
         let second_id = runtime
-            .start_resolution_session(second_receiver, second_cancel)
+            .start_resolution_session(second_receiver, second_cancel, Some(2))
             .expect("start second session");
 
         assert_ne!(first_id, second_id);
         assert_eq!(first_cancelled.try_recv(), Ok(()));
         assert!(runtime.resolution_receiver(&first_id).is_err());
+        runtime.cancel_request(1).expect("late cancel");
+        let (_, late_receiver) = mpsc::channel(1);
+        assert!(
+            runtime
+                .start_resolution_session(
+                    Arc::new(AsyncMutex::new(late_receiver)),
+                    oneshot::channel().0,
+                    Some(1)
+                )
+                .is_err()
+        );
         assert!(runtime.resolution_receiver(&second_id).is_ok());
+        runtime.cancel_request(2).expect("cancel in flight");
+        assert!(runtime.resolution_receiver(&second_id).is_err());
     }
 
     #[test]
@@ -1899,7 +1956,7 @@ mod tests {
         let receiver = Arc::new(AsyncMutex::new(receiver));
         let (cancel, mut cancelled) = oneshot::channel();
         let session_id = runtime
-            .start_resolution_session(receiver, cancel)
+            .start_resolution_session(receiver, cancel, None)
             .expect("start session");
 
         runtime

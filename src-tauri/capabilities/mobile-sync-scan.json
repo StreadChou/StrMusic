@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile-sync-scan",
+  "description": "Allow the main mobile window to scan and import a StrMusic sync configuration using the camera.",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["allow-scan-sync-qr"]
+}

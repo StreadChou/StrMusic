@@ -8,10 +8,14 @@ mod platform_names;
 mod playback;
 mod playback_quality;
 mod storage;
+mod sync;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .manage(sync::SyncManager::default())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             MusicSourceAdapter::command::search_music,
@@ -31,6 +35,16 @@ pub fn run() {
             app_settings::update_app_settings,
             app_settings::set_status_bar_lyric,
             storage::command::get_user_library,
+            sync::library_sync_status,
+            sync::transfer::export_sync_config,
+            sync::transfer::qr::export_sync_qr,
+            #[cfg(mobile)]
+            sync::transfer::qr::mobile::scan_sync_qr,
+            sync::transfer::import_sync_config,
+            sync::browse_webdav_directory,
+            sync::configure_library_sync,
+            sync::run_library_sync,
+            sync::restore_library_backup,
             storage::command::get_user_playlist,
             storage::command::create_user_playlist,
             storage::command::update_user_playlist,
@@ -53,8 +67,21 @@ pub fn run() {
             playback::commands::resolve_next_music_url,
             playback::commands::confirm_music_url_playback,
             playback::commands::cancel_music_url_resolution,
+            playback::commands::close_media_stream,
+            #[cfg(target_os = "android")]
+            playback::android::android_playback,
+            #[cfg(target_os = "android")]
+            playback::android::android_predict,
+            #[cfg(desktop)]
+            playback::now_playing::update_now_playing,
             playback::sleep::set_playback_sleep_inhibitor
         ]);
+    #[cfg(mobile)]
+    let builder = builder.plugin(sync::transfer::qr::mobile::scanner_plugin());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(playback::android::plugin());
+    #[cfg(desktop)]
+    let builder = builder.plugin(playback::now_playing::plugin());
     let builder = builder.register_asynchronous_uri_scheme_protocol(
         playback::media_protocol_name(),
         playback::media_protocol_handler,

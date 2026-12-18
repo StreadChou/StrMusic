@@ -22,14 +22,32 @@ const RESOLUTION_SESSION_TTL: Duration = Duration::from_secs(3 * 60);
 const PREFETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[tauri::command]
+pub fn close_media_stream(
+    runtime: State<'_, PlaybackRuntime>,
+    token: String,
+) -> Result<(), String> {
+    if token.is_empty()
+        || token.len() > 80
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    {
+        return Err("无效的媒体编号".into());
+    }
+    runtime.close_media_stream(Some(&token));
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn resolve_music_url(
     app: AppHandle,
     runtime: State<'_, PlaybackRuntime>,
     storage: State<'_, AppStorage>,
     request: ResolveMusicUrlRequest,
+    request_id: Option<u64>,
 ) -> Result<ResolvedMusicUrl, String> {
     let request = validate_request(request)?;
-    resolve_validated(&app, runtime.inner(), storage.inner(), request).await
+    resolve_validated(&app, runtime.inner(), storage.inner(), request, request_id).await
 }
 
 #[tauri::command]
@@ -42,7 +60,7 @@ pub async fn prefetch_music_url(
     prefetch_validated(runtime.inner(), storage.inner(), request).await
 }
 
-async fn prefetch_validated(
+pub(super) async fn prefetch_validated(
     runtime: &PlaybackRuntime,
     storage: &AppStorage,
     request: ValidatedPlaybackRequest,
@@ -77,11 +95,12 @@ async fn prefetch_validated(
         .map_err(|_| "预取播放地址超时".to_owned())?
 }
 
-async fn resolve_validated(
+pub(super) async fn resolve_validated(
     app: &AppHandle,
     runtime: &PlaybackRuntime,
     storage: &AppStorage,
     request: ValidatedPlaybackRequest,
+    request_id: Option<u64>,
 ) -> Result<ResolvedMusicUrl, String> {
     let sources = storage
         .enabled_music_source_refs()
@@ -93,7 +112,8 @@ async fn resolve_validated(
     let (result_sender, result_receiver) = mpsc::channel(source_count.saturating_add(1));
     let (cancel_sender, cancel_receiver) = oneshot::channel();
     let receiver = Arc::new(tokio::sync::Mutex::new(result_receiver));
-    let session_id = runtime.start_resolution_session(receiver.clone(), cancel_sender)?;
+    let session_id =
+        runtime.start_resolution_session(receiver.clone(), cancel_sender, request_id)?;
     let task_app = app.clone();
     let task_session_id = session_id.clone();
     tauri::async_runtime::spawn(async move {
@@ -274,7 +294,14 @@ pub async fn resolve_next_music_url(
     runtime: State<'_, PlaybackRuntime>,
     session_id: String,
 ) -> Result<ResolvedMusicUrl, String> {
-    let receiver = runtime.resolution_receiver(&session_id)?;
+    next_candidate(runtime.inner(), &session_id).await
+}
+
+pub(super) async fn next_candidate(
+    runtime: &PlaybackRuntime,
+    session_id: &str,
+) -> Result<ResolvedMusicUrl, String> {
+    let receiver = runtime.resolution_receiver(session_id)?;
     let next = {
         let mut receiver = receiver.lock().await;
         receiver.recv().await
@@ -282,11 +309,11 @@ pub async fn resolve_next_music_url(
     match next {
         Some(Ok(resolved)) => Ok(resolved),
         Some(Err(error)) => {
-            runtime.finish_resolution_session(&session_id);
+            runtime.finish_resolution_session(session_id);
             Err(error)
         }
         None => {
-            runtime.finish_resolution_session(&session_id);
+            runtime.finish_resolution_session(session_id);
             Err("没有更多可用的音乐源候选".to_owned())
         }
     }
@@ -304,6 +331,10 @@ pub fn confirm_music_url_playback(
 pub fn cancel_music_url_resolution(
     runtime: State<'_, PlaybackRuntime>,
     session_id: String,
+    request_id: Option<u64>,
 ) -> Result<(), String> {
+    if let Some(id) = request_id {
+        runtime.cancel_request(id)?;
+    }
     runtime.cancel_resolution_session(&session_id)
 }

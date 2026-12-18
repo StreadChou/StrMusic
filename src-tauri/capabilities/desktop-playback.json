@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop-playback",
+  "description": "Publish the main player's Now Playing state and handle system media controls.",
+  "platforms": ["macOS", "windows", "linux"],
+  "windows": ["main"],
+  "permissions": ["allow-update-now-playing"]
+}

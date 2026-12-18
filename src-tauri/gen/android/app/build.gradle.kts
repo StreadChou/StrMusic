@@ -24,6 +24,8 @@ val signingProperties = Properties().apply {
 android {
     compileSdk = 37
     namespace = "com.stread.strmusic"
+    // Keep local and release builds on the same icons as `tauri icon`.
+    sourceSets.getByName("main").res.srcDir("../../../icons/android")
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.stread.strmusic"
@@ -87,6 +89,8 @@ rust {
 }
 
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

@@ -1,0 +1,7 @@
+{
+  "identifier": "android-playback",
+  "description": "Control StrMusic's media playback service and warm playlist tracks from the main Android window.",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["allow-android-playback", "allow-android-predict"]
+}

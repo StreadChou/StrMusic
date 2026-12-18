@@ -1,20 +1,19 @@
-use super::runtime::PlaybackRuntime;
+use super::{
+    runtime::PlaybackRuntime,
+    stream::{MediaStream, RequestedRange},
+};
 use crate::storage::validate_remote_url;
 use reqwest::{
-    Client, Method,
-    header::{
-        ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
-        LAST_MODIFIED, RANGE,
-    },
-    redirect::Policy,
+    Method,
+    header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE},
 };
 use std::{
     collections::HashMap,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{
     Manager, UriSchemeContext, UriSchemeResponder, Wry,
@@ -27,10 +26,8 @@ use tauri::{
 pub const MEDIA_PROTOCOL: &str = "strmusic-media";
 const MAX_ENTRIES: usize = 64;
 const MAX_TOKEN_CHARS: usize = 80;
-const MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
 const ENTRY_TTL_SECONDS: u64 = 4 * 60 * 60;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_REDIRECTS: usize = 5;
+const RESPONSE_BYTES: usize = 192 * 1024;
 
 struct MediaEntry {
     remote_url: String,
@@ -41,6 +38,7 @@ struct MediaEntry {
 pub struct MediaRegistry {
     entries: Mutex<HashMap<String, MediaEntry>>,
     sequence: AtomicU64,
+    active: Mutex<Option<(String, Arc<MediaStream>)>>,
 }
 
 impl MediaRegistry {
@@ -88,6 +86,31 @@ impl MediaRegistry {
         entries.retain(|_, entry| entry.expires_at > now);
         entries.get(token).map(|entry| entry.remote_url.clone())
     }
+
+    pub fn close_stream(&self, token: Option<&str>) {
+        if let Ok(mut active) = self.active.lock()
+            && token.is_none_or(|expected| active.as_ref().is_some_and(|(id, _)| id == expected))
+            && let Some((_, stream)) = active.take()
+        {
+            stream.close();
+        }
+    }
+
+    pub fn stream(&self, token: &str) -> Option<Arc<MediaStream>> {
+        let url = self.target(token)?;
+        let mut active = self.active.lock().ok()?;
+        if let Some((current, stream)) = active.as_ref()
+            && current == token
+            && !stream.is_closed()
+        {
+            return Some(stream.clone());
+        }
+        let stream = Arc::new(MediaStream::new(&url).ok()?);
+        if let Some((_, previous)) = active.replace((token.to_string(), stream.clone())) {
+            previous.close();
+        }
+        Some(stream)
+    }
 }
 
 pub fn handle_protocol(
@@ -111,10 +134,21 @@ pub fn handle_protocol(
         responder.respond(error_response(StatusCode::NOT_FOUND, "播放地址不存在"));
         return;
     }
-    let Some(remote_url) = context
+    let range = match request.headers().get(RANGE) {
+        Some(header) => header.to_str().ok().and_then(RequestedRange::parse),
+        None => Some(RequestedRange::default()),
+    };
+    let Some(range) = range else {
+        responder.respond(error_response(
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "仅支持单段媒体范围请求",
+        ));
+        return;
+    };
+    let Some(stream) = context
         .app_handle()
         .state::<PlaybackRuntime>()
-        .media_target(token)
+        .media_stream(token)
     else {
         responder.respond(error_response(
             StatusCode::NOT_FOUND,
@@ -122,138 +156,59 @@ pub fn handle_protocol(
         ));
         return;
     };
-    let range = request
-        .headers()
-        .get(RANGE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    if range
-        .as_ref()
-        .is_some_and(|value| value.len() > 256 || value.contains(','))
-    {
-        responder.respond(error_response(
-            StatusCode::RANGE_NOT_SATISFIABLE,
-            "仅支持单段媒体范围请求",
-        ));
-        return;
-    }
     let head = request.method() == Method::HEAD;
     tauri::async_runtime::spawn(async move {
-        let response = match fetch_media(&remote_url, range.as_deref(), head).await {
-            Ok(response) => response,
-            Err((status, message)) => error_response(status, &message),
-        };
+        let response = fetch_media(&stream, range, head)
+            .await
+            .unwrap_or_else(|error| error_response(StatusCode::BAD_GATEWAY, &error));
         responder.respond(response);
     });
 }
 
+// A WebView protocol response is buffered in full. Return a bounded 206 even for
+// open-ended ranges, as Tauri's built-in asset protocol does for local files.
 async fn fetch_media(
-    remote_url: &str,
-    range: Option<&str>,
+    stream: &MediaStream,
+    range: RequestedRange,
     head: bool,
-) -> Result<Response<Vec<u8>>, (StatusCode, String)> {
-    let remote_url = validate_remote_url(remote_url)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
-    let client = Client::builder()
-        .user_agent("StrMusic/0.1")
-        .timeout(REQUEST_TIMEOUT)
-        .redirect(Policy::custom(|attempt| {
-            if attempt.previous().len() >= MAX_REDIRECTS
-                || validate_remote_url(attempt.url().as_str()).is_err()
-            {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
-        .build()
-        .map_err(|error| {
-            (
-                StatusCode::BAD_GATEWAY,
-                format!("无法创建媒体请求：{}", error.without_url()),
-            )
-        })?;
-    let method = if head { Method::HEAD } else { Method::GET };
-    let mut request = client.request(method, remote_url);
-    request = match range {
-        Some(range) => request.header(RANGE, range),
-        None => request.header(RANGE, "bytes=0-"),
-    };
-    let mut response = request.send().await.map_err(|error| {
-        (
-            StatusCode::BAD_GATEWAY,
-            format!("媒体请求失败：{}", error.without_url()),
-        )
-    })?;
-    let status = StatusCode::from_u16(response.status().as_u16()).map_err(|_| {
-        (
-            StatusCode::BAD_GATEWAY,
-            "媒体服务返回了无效状态码".to_owned(),
-        )
-    })?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_MEDIA_BYTES)
-    {
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            "音频文件超过 128 MB 限制".to_owned(),
-        ));
-    }
-    let has_content_length = response.headers().contains_key(CONTENT_LENGTH);
-    let headers = [
-        CONTENT_TYPE,
-        CONTENT_RANGE,
-        CONTENT_LENGTH,
-        ACCEPT_RANGES,
-        CACHE_CONTROL,
-        ETAG,
-        LAST_MODIFIED,
-    ]
-    .into_iter()
-    .filter_map(|name| {
-        response
-            .headers()
-            .get(&name)
-            .and_then(|value| value.to_str().ok())
-            .map(|value| (name, value.to_owned()))
-    })
-    .collect::<Vec<_>>();
-    let bytes = if head {
-        Vec::new()
-    } else {
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|error| {
-            (
-                StatusCode::BAD_GATEWAY,
-                format!("读取音频数据失败：{}", error.without_url()),
-            )
-        })? {
-            if chunk.len() as u64 > MAX_MEDIA_BYTES.saturating_sub(bytes.len() as u64) {
-                return Err((
-                    StatusCode::BAD_GATEWAY,
-                    "音频文件超过 128 MB 限制".to_owned(),
-                ));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        bytes
-    };
+) -> Result<Response<Vec<u8>>, String> {
+    let part = stream
+        .read(range, if head { 1 } else { RESPONSE_BYTES })
+        .await?;
     let mut builder = Response::builder()
-        .status(status)
-        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-    for (name, value) in headers {
-        builder = builder.header(name, value);
-    }
-    if !head && !has_content_length {
-        builder = builder.header(CONTENT_LENGTH, bytes.len());
-    }
-    builder.body(bytes).map_err(|error| {
-        (
-            StatusCode::BAD_GATEWAY,
-            format!("无法构建媒体响应：{error}"),
+        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            "Access-Control-Expose-Headers",
+            "Content-Range, Accept-Ranges, Content-Length",
         )
-    })
+        .header(ACCEPT_RANGES, if part.seekable { "bytes" } else { "none" })
+        .header(CONTENT_TYPE, part.mime);
+    let total = part
+        .size
+        .map_or_else(|| "*".to_owned(), |size| size.to_string());
+    if head {
+        if let Some(size) = part.size {
+            builder = builder.header(CONTENT_LENGTH, size);
+        }
+        return builder.body(Vec::new()).map_err(|e| e.to_string());
+    }
+    if part.bytes.is_empty() {
+        return builder
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(CONTENT_RANGE, format!("bytes */{total}"))
+            .body(Vec::new())
+            .map_err(|e| e.to_string());
+    }
+    let end = part.offset + part.bytes.len() as u64 - 1;
+    builder
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(
+            CONTENT_RANGE,
+            format!("bytes {}-{end}/{total}", part.offset),
+        )
+        .header(CONTENT_LENGTH, part.bytes.len())
+        .body(part.bytes)
+        .map_err(|e| e.to_string())
 }
 
 fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {

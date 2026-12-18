@@ -1,14 +1,14 @@
+use super::stream::{MAX_MEDIA_BYTES, content_range};
 use crate::storage::validate_remote_url;
 use reqwest::{
     Client, StatusCode,
-    header::{CONTENT_TYPE, RANGE},
+    header::{CONTENT_RANGE, CONTENT_TYPE, RANGE},
     redirect::Policy,
 };
 use std::time::Duration;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const PROBE_BYTES: usize = 64 * 1024;
-const MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
 pub(super) async fn ensure_playable_media_url(value: &str) -> Result<(), String> {
@@ -37,10 +37,21 @@ pub(super) async fn ensure_playable_media_url(value: &str) -> Result<(), String>
     if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
         return Err(format!("音频地址不可用（HTTP {}）", status.as_u16()));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_MEDIA_BYTES)
-    {
+    let size = if status == StatusCode::PARTIAL_CONTENT {
+        let (first, _, total) = response
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(content_range)
+            .ok_or("无效的音频范围响应")?;
+        if first != 0 {
+            return Err("音频探测位置错误".into());
+        }
+        Some(total)
+    } else {
+        response.content_length()
+    };
+    if size.is_some_and(|length| length > MAX_MEDIA_BYTES) {
         return Err("音频文件超过 128 MB 限制".to_owned());
     }
     let content_type = response
@@ -72,7 +83,7 @@ pub(super) async fn ensure_playable_media_url(value: &str) -> Result<(), String>
     Ok(())
 }
 
-fn is_playable_response(content_type: Option<&str>, bytes: &[u8]) -> bool {
+pub(super) fn is_playable_response(content_type: Option<&str>, bytes: &[u8]) -> bool {
     let content_type = content_type
         .unwrap_or_default()
         .split(';')

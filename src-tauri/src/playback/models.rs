@@ -46,7 +46,7 @@ pub struct ValidatedPlaybackRequest {
     pub track: PlaybackTrack,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedMusicUrl {
     pub media_url: String,

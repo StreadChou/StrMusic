@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities, online media commands, custom music source management, the LX Music source repository link, app settings, and local user data storage for the StrMusic main window",
+  "description": "Main window capabilities for playback, local data, settings, library sync, JSON transfers through native file pickers, sync QR display, LX Music sources, the sync guide and WebDAV directory selection",
   "windows": [
     "main"
   ],
@@ -24,6 +24,14 @@
     "allow-update-app-settings",
     "allow-set-status-bar-lyric",
     "allow-get-user-library",
+    "allow-library-sync-status",
+    "allow-export-sync-config",
+    "allow-export-sync-qr",
+    "allow-import-sync-config",
+    "allow-browse-webdav-directory",
+    "allow-configure-library-sync",
+    "allow-run-library-sync",
+    "allow-restore-library-backup",
     "allow-get-user-playlist",
     "allow-create-user-playlist",
     "allow-update-user-playlist",
@@ -46,12 +54,16 @@
     "allow-resolve-next-music-url",
     "allow-confirm-music-url-playback",
     "allow-cancel-music-url-resolution",
+    "allow-close-media-stream",
     "allow-set-playback-sleep-inhibitor",
     {
       "identifier": "opener:allow-open-url",
       "allow": [
         {
           "url": "https://github.com/pdone/lx-music-source"
+        },
+        {
+          "url": "https://github.com/StreadChou/StrMusic/blob/docs-sync/docs/sync.md"
         }
       ]
     }

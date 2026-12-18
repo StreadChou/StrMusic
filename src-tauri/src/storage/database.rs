@@ -17,7 +17,9 @@ use std::{
 const MAX_PLAYLIST_TRACKS: usize = 5000;
 const MAX_CUSTOM_COVER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TRACK_JSON_BYTES: usize = 16 * 1024;
-const SCHEMA_VERSION: i64 = 1;
+mod library_sync;
+
+const SCHEMA_VERSION: i64 = 2;
 
 pub struct Database {
     connection: Mutex<Connection>,
@@ -465,9 +467,15 @@ fn migrate(connection: &Connection) -> Result<(), StorageError> {
         return Ok(());
     }
 
-    // 上线前将未发布的歌单结构并入首个迁移，并清理开发期间产生的临时版本记录。
+    if applied_versions.len() == 1 && applied_versions[0] > SCHEMA_VERSION {
+        return Err(StorageError::InvalidInput(
+            "数据库版本较新，请升级 StrMusic".into(),
+        ));
+    }
+    // 旧开发版曾有多条迁移记录，先合并为 v1，再升级现有数据。
     let transaction = connection.unchecked_transaction()?;
     transaction.execute_batch(include_str!("migrations/0001_initial.sql"))?;
+    transaction.execute_batch(include_str!("migrations/0002_library_sync.sql"))?;
     transaction.execute("DELETE FROM schema_migrations", [])?;
     transaction.execute(
         "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
@@ -775,7 +783,7 @@ fn encode_limited_json(value: Option<Value>, field: &str) -> Result<Option<Strin
     Ok(Some(encoded))
 }
 
-fn validate_custom_cover(value: &str) -> Result<String, StorageError> {
+pub(crate) fn validate_custom_cover(value: &str) -> Result<String, StorageError> {
     let (header, payload) = value
         .split_once(',')
         .ok_or_else(|| StorageError::InvalidInput("封面图片格式无效".to_owned()))?;
@@ -979,7 +987,7 @@ mod tests {
             .expect("read migration versions")
             .collect::<Result<Vec<_>, _>>()
             .expect("collect migration versions");
-        assert_eq!(migration_versions, vec![1]);
+        assert_eq!(migration_versions, vec![SCHEMA_VERSION]);
         drop(connection);
         let detected = database.get_app_settings().expect("detected settings");
         assert!(crate::locale::is_supported(&detected.locale));
@@ -1475,7 +1483,7 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_pre_release_migration_history_to_version_one() {
+    fn normalizes_pre_release_migration_history_before_upgrade() {
         let path = std::env::temp_dir().join(format!(
             "strmusic-consolidated-migration-{}-{}.db",
             std::process::id(),

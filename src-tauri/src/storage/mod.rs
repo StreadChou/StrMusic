@@ -5,8 +5,8 @@ pub mod models;
 mod music_source;
 mod settings;
 
-use database::Database;
-use error::StorageError;
+pub(crate) use database::{Database, validate_custom_cover};
+pub(crate) use error::StorageError;
 use file_store::FileStore;
 use music_source::{prepare_local_import, prepare_update, prepare_url_import};
 use std::path::PathBuf;

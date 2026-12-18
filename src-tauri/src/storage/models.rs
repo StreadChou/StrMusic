@@ -306,7 +306,7 @@ pub struct UserLibrary {
     pub playlists: Vec<UserPlaylist>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserTrackInput {
     pub provider_id: String,
