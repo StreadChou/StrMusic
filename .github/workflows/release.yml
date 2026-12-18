@@ -214,32 +214,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Align app version with release tag
         run: node scripts/release-version.mjs "${{ needs.prepare.outputs.tag }}"
-      - name: Prepare Android signing
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          cd src-tauri/gen/android/app
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.keystore
-          else
-            echo "ANDROID_KEYSTORE_BASE64 is not configured; generating an ephemeral test key."
-            keytool -genkeypair -v -keystore release.keystore -storepass changeit -keypass changeit \
-              -alias strmusic-test -keyalg RSA -keysize 2048 -validity 3650 \
-              -dname "CN=StrMusic Test,O=StrMusic,C=US"
-            ANDROID_KEYSTORE_PASSWORD=changeit
-            ANDROID_KEY_ALIAS=strmusic-test
-            ANDROID_KEY_PASSWORD=changeit
-          fi
-          cat > keystore.properties <<EOF
-          storeFile=release.keystore
-          storePassword=${ANDROID_KEYSTORE_PASSWORD}
-          keyAlias=${ANDROID_KEY_ALIAS}
-          keyPassword=${ANDROID_KEY_PASSWORD}
-          EOF
       - name: Build Android package
         run: |
           set -euo pipefail
@@ -256,22 +230,32 @@ jobs:
             echo "Gradle dependency download rate limited. Retrying in $((60 * attempt)) seconds."
             sleep "$((60 * attempt))"
           done
-      - name: Select Android artifact
+      - name: Select Android signing mode
+        id: signing
+        env:
+          HAS_STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_STORE" != "$HAS_PASSWORD" ]; then
+            echo 'Incomplete Android signing configuration.' >&2
+            exit 1
+          fi
+          echo "automatic=$HAS_STORE" >> "$GITHUB_OUTPUT"
+      - name: Sign and verify Android package
+        if: steps.signing.outputs.automatic == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          FLAVOR: ${{ matrix.split && 'arm64' || 'universal' }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          shopt -s nullglob
-          files=(artifacts/android/*.apk artifacts/android/*.aab)
-          if [ "${{ matrix.kind }}" = "arm64-v8a" ]; then
-            selected=(artifacts/android/*arm64*.apk artifacts/android/*arm64*.aab)
-            if [ "${#selected[@]}" -eq 0 ]; then selected=("${files[0]}"); fi
-          else
-            selected=(artifacts/android/*universal*.apk artifacts/android/*universal*.aab)
-            if [ "${#selected[@]}" -eq 0 ]; then selected=("${files[0]}"); fi
-          fi
-          test -f "${selected[0]}"
-          cp "${selected[0]}" "release-assets/StrMusic-${{ matrix.kind }}.apk"
+          export ANDROID_BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          bash scripts/sign-android.sh "artifacts/android/app-${FLAVOR}-release-unsigned.apk" \
+            "release-assets/StrMusic-${{ matrix.kind }}.apk" "$VERSION"
       - name: Upload Android package
+        if: steps.signing.outputs.automatic == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -279,6 +263,38 @@ jobs:
             "release-assets/StrMusic-${{ matrix.kind }}.apk" \
             --clobber \
             --repo "$GITHUB_REPOSITORY"
+      - name: Export APK for local signing
+        if: steps.signing.outputs.automatic == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ matrix.kind }}
+          path: artifacts/android/app-${{ matrix.split && 'arm64' || 'universal' }}-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - name: Wait for and verify locally signed APK
+        if: steps.signing.outputs.automatic == 'false'
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APK: StrMusic-${{ matrix.kind }}.apk
+        run: |
+          set -euo pipefail
+          export ANDROID_BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          while true; do
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+            jq -e '.draft == true' <<< "$release" > /dev/null
+            id=$(jq -r --arg apk "$APK" '.assets[] | select(.name == $apk and .state == "uploaded") | .id' <<< "$release")
+            if [ -n "$id" ]; then
+              gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$APK"
+              bash scripts/sign-android.sh --verify-only "$APK" "$VERSION"
+              break
+            fi
+            sleep 20
+          done
 
   verify:
     name: Verify release assets
@@ -289,11 +305,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.assets[].name')"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > release.json
+          assets="$(jq -r '.assets[].name' release.json)"
           echo "$assets"
-          empty_assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.assets[] | select(.size == 0) | .name')"
+          empty_assets="$(jq -r '.assets[] | select(.size == 0) | .name' release.json)"
           if [ -n "$empty_assets" ]; then
             echo "Release contains empty assets: ${empty_assets}" >&2
             exit 1
@@ -316,6 +334,15 @@ jobs:
           check_minimum "Linux Debian" '\.deb$' 1
           check_minimum "Linux RPM" '\.rpm$' 1
           check_minimum "Android APK" '\.apk$' 2
+          jq -e --arg tag "$TAG" '
+            select(.tag_name == $tag) |
+            {tag_name, prerelease, assets: [.assets[] |
+              select(.name | test("\\.(apk|dmg|msi|exe|AppImage|deb|rpm)$")) |
+              {name, size, digest, state}]} |
+            select((.assets | length) > 0 and all(.assets[];
+              .state == "uploaded" and .size > 0 and (.digest | test("^sha256:[0-9a-f]{64}$"))))
+          ' release.json > strmusic-update.json
+          gh release upload "$TAG" strmusic-update.json --repo "$GITHUB_REPOSITORY" --clobber
           {
             echo "### Release assets"
             echo '```'

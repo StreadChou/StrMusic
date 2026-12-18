@@ -32,6 +32,8 @@ dist-ssr
 /src-tauri/gen/android/app/keystore.properties
 *.keystore
 *.jks
+*.p12
+*.pfx
 
 # Local environment files
 .env

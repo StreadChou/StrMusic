@@ -76,24 +76,32 @@ StrMusic 将搜索、歌单、排行榜、本地歌单和播放队列集中在�
 - Rust 侧处理网络请求、媒体解析和本地数据存储，前端不直接访问平台接口
 - 移动端响应式布局，并提供 `430 × 900` 桌面预览模式
 
+## 检查更新
+
+手机端打开「系统设置 → 应用更新」，桌面端打开「系统设置 → 基本设置」。点击「检查更新」后，StrMusic 会查询 GitHub 上的最新正式版，并列出适合当前系统和架构的安装包。选择格式开始下载，下载期间可以取消。文件大小和 SHA-256 校验通过后，选择保存位置，再打开安装包完成安装。也可直接访问 [GitHub 发布页](https://github.com/StreadChou/StrMusic/releases/latest)。
+
+Android 的 ARM64 和通用版共用同一张长期签名证书。打开新版本 APK，在系统提示中选择「更新」即可保留本机数据。
+
+**从 v0.0.2 迁移**时，旧版使用了临时签名，需要卸载重装一次。请先手动同步音乐库，确认同步成功后导出同步配置，另行备份设备设置和自定义音乐源。卸载会清除本机数据。安装新版后导入配置并同步音乐库。
+
 ## 音乐库同步
 
 设备直接访问 WebDAV 或兼容 S3 的对象存储。OpenList 通过 WebDAV 接入。连接方式、授权和恢复步骤见 [GitHub 同步配置指南](https://github.com/StreadChou/StrMusic/blob/docs-sync/docs/sync.md)。
 
-在「设置 → 数据同步」选择「添加同步源」，在两台设备上指定同一私有目录，填入不同的本机名称。保存时检查目录访问权限，点击「立即同步」完成首次同步。浏览器模式支持查看表单，连接需要在 Tauri 应用中操作。
+在「设置 → 数据同步」选择「添加同步源」，在两台设备上指定同一私有目录，填入不同的本机名称。保存时检查目录访问权限，首个源保存或导入后自动同步。浏览器模式支持查看表单，连接需要在 Tauri 应用中操作。
 
-已有配置时，在原设备点击「导出配置」，勾选已解锁的同步源后可显示二维码或导出 JSON 文件。手机可在「导入配置」中扫码。较密的二维码会提示改用文件，内容超出二维码容量时页面会隐藏二维码并提示文件导出。**二维码和 `StrMusic-sync.json` 均以明文保存 WebDAV 应用密码或 S3 密钥等敏感信息，请勿随意分享或发送。** 本机口令不会导出，各设备独立设置，首次同步需手动点击「立即同步」。
+已有配置时，在原设备点击「导出配置」，勾选要迁移的同步源后可显示二维码或导出 JSON 文件。手机可在「导入配置」中扫码。较密的二维码会提示改用文件，内容超出二维码容量时页面会隐藏二维码并提示文件导出。**二维码和 `StrMusic-sync.json` 均以明文保存 WebDAV 应用密码或 S3 密钥等敏感信息，请勿随意分享或发送。** 请只导入自己的同步配置。
 
 | 同步源 | 所需配置 |
 | --- | --- |
 | WebDAV | 公网 HTTPS 地址、用户名、应用密码和可写目录 |
 | S3 协议 | 公网 HTTPS Endpoint、存储桶、区域、前缀和有列举及读写权限的密钥，可选路径式访问 |
 
-WebDAV 点击「连接并选择目录」后，进入已有目录并选择「使用当前目录」，或点击「新建文件夹」并自定义名称。名称默认为 `StrMusic-v1`，点击「验证并保存」时创建。OpenList 可从 `/dav/` 进入具体的存储挂载目录。其他设备直接选择同一存档目录。
+WebDAV 点击「连接并选择目录」后，进入已有目录并选择「使用当前目录」，或点击「新建文件夹」并自定义名称。名称默认为 `StrMusic-v1`，点击「保存」时创建。OpenList 可从 `/dav/` 进入具体的存储挂载目录。其他设备直接选择同一存档目录。
 
-默认退出应用时清除凭据，设置本机口令后可以加密保存，下次启动需解锁。口令保护本机凭据，拥有云端目录读取权限的人可以读取压缩存档及封面。
+应用会在本机保存授权凭据，重启后自动连接。旧版同步源若提示「更新授权」，请补填一次 WebDAV 应用密码或 S3 密钥。拥有云端目录读取权限的人可以读取压缩存档及封面。
 
-首次手动同步后可以为一个源启用自动同步。应用在前台联网时合并连续修改并定期检查云端。两端兼容的修改会自动合并，遇到冲突可逐项选择或以一端为准。「云端历史」展示最近可追溯的 10 个版本，确认恢复后发布一个新版本。替换本地音乐库前自动保留最近 10 份本地恢复记录，恢复本地备份会暂停自动同步。
+每台设备可指定一个自动同步源。应用启动时自动同步一次，随后每分钟检查一次。网络恢复或从系统挂起状态恢复后会补查。两端兼容的修改会自动合并，遇到冲突可逐项选择或以一端为准。「云端历史」展示最近可追溯的 10 个版本，确认恢复后发布一个新版本。替换本地音乐库前自动保留最近 10 份本地恢复记录，恢复本地备份会暂停自动同步。
 
 每个版本包含独立的 `.smc` 快照和 `.commit` 版本记录，自定义封面按摘要去重。云端采用追加写入，历史文件随版本累积。请保留完整的同步目录。单份存档上限为压缩后 32 MiB、解压后 64 MiB，封面数据合计上限为 64 MiB。为防止服务端截断文件列表，当前 WebDAV 适配器在目录内同步文件达到 749 个时会暂停同步。此时请保留原目录，在音乐库完整的设备上选择新目录完成首次同步，再接入其他设备。
 
@@ -141,6 +149,7 @@ pnpm build:web
 
 # 播放回归测试（Node.js 22.15+）
 pnpm test:player
+pnpm test:sync
 
 # 构建完整 Tauri 应用
 pnpm build
@@ -169,7 +178,7 @@ Android 构建产物会收集到 `artifacts/android/`，该目录不会提交到
 1. 检出该标签，并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 的版本同步为标签的基础版本（例如 `v0.1.0-beta.1` 构建为 `0.1.0`，预发布状态由 GitHub Release 标记）；
 2. 创建 draft Release；
 3. 并行构建桌面端和 Android 安装包并上传到该 Release；
-4. 校验所有平台资产齐全后，自动把 draft Release 发布；任一平台失败时 Release 会保持 draft，修复后重跑同一标签即可继续。
+4. 校验各平台安装包的大小及 SHA-256 信息，生成并上传更新清单 `strmusic-update.json`，随后发布 Release。任一平台失败时 Release 会保持 draft，修复后重跑同一标签即可继续。
 
 ```bash
 git tag v0.1.0
@@ -184,9 +193,22 @@ git push origin v0.1.0
 
 桌面安装包固定按未签名方式构建，不需要 Apple Developer 账号或 Windows 代码签名证书。macOS 可能在首次打开时提示「无法验证开发者」，用户可在系统设置中允许打开；Windows 可能显示 SmartScreen 提示，用户可选择保留并运行。
 
-发布流程不要求配置任何 Secrets。只有在需要 Android 跨版本覆盖安装时，才需要额外配置并长期保留一套 keystore。
+#### Android 发布签名
 
-Android APK 必须签名才能安装。当前流程未配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 时会生成一次性测试证书；这种 APK 可以侧载，但跨版本覆盖安装需要先卸载旧版本。需要长期升级时再配置并保留同一套 keystore。当前发布不包含应用内自动更新。
+`scripts/sign-android.sh` 使用 Android SDK 的 `apksigner` 签名，并核对包名、版本号和证书 SHA-256 指纹。密钥别名为 `strmusic`，私钥和密钥库共用密码。请离线备份密钥库和密码，妥善保管。
+
+默认采用本地签名。分别从当次 Actions 运行下载 `unsigned-arm64-v8a` 和 `unsigned-universal`，用下方脚本签名，版本参数填写标签的基础版本。每个 Android 任务从导出构建产物起等待 30 分钟。请在此期间将 `StrMusic-arm64-v8a.apk` 和 `StrMusic-universal.apk` 上传到对应标签的草稿 Release。Actions 将下载并校验签名后的 APK，校验成功后继续发布。
+
+如需 Actions 自动签名，可同时配置仓库 Secrets `ANDROID_KEYSTORE_BASE64`（PKCS#12 文件的 Base64）和 `ANDROID_KEYSTORE_PASSWORD`（密钥库密码）。只配置其中一项会导致构建失败。
+
+每次正式发布递增版本号。Android 的 `versionCode` 按 `major × 1000000 + minor × 1000 + patch` 计算，`minor` 和 `patch` 取值为 0 至 999。预发布版沿用基础版本号。
+
+本地签名时，将 `strmusic.p12` 和 `password` 放在 `~/.config/strmusic/android-signing/`，将 `ANDROID_BUILD_TOOLS_DIR` 指向已安装的 Android SDK Build Tools 目录。下例对当前项目版本的 ARM64 构建签名。
+
+```bash
+pnpm android:build --target aarch64 --split-per-abi --apk
+bash scripts/sign-android.sh artifacts/android/app-arm64-release-unsigned.apk artifacts/android/StrMusic-arm64-v8a.apk "$(node -p 'require("./package.json").version')"
+```
 
 ## 项目结构
 
@@ -199,6 +221,7 @@ src-tauri/src/MusicSourceAdapter/  平台搜索、歌单和排行榜适配器
 src-tauri/src/playback/      音乐源运行时与媒体代理
 src-tauri/src/storage/       SQLite、本地歌单和设置
 src-tauri/src/sync/          音乐库同步、三方合并与云存储适配器
+src-tauri/src/update/        GitHub 正式版检查与安装包下载校验
 scripts/                     Android 构建包装与发布版本同步脚本
 .github/workflows/           GitHub Actions 打包与发布流程
 .github/release-notes.md     Release 正文模板

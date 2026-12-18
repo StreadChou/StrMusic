@@ -17,6 +17,7 @@ StrMusic 是一个基于 **Tauri v2** 构建的音乐播放器，目标同时覆
 - 前端构建工具：Vite
 - 音乐库同步复用 `reqwest`、`flate2` 和 `serde_json`，由 `quick-xml` 解析协议响应，`rusty-s3` 生成签名，`uuid` 生成版本号，`ring` 做完整性校验和本机凭据加密。同步配置二维码由 `qrcodegen` 本地生成，Android 扫码使用 ZXing，iOS 扫码使用 AVFoundation。
 - 同步配置迁移由 Rust 使用 `tauri-plugin-dialog` 调用系统文件选择器，`tauri-plugin-fs` 读写选中的文件并兼容移动端 URI。
+- 应用更新复用 `reqwest`、`ring`、系统文件选择器与文件插件，使用 `semver` 比较版本、`tempfile` 暂存下载、Tokio 异步写入文件。
 - 自定义音乐源运行时：QuickJS（`rquickjs`，桌面端与 Android；Android 构建通过 NDK bindgen）
 - 包管理器：跟随仓库现有的 lockfile；不要在同一个仓库混用 npm、pnpm、yarn
 
@@ -30,6 +31,7 @@ Quasar 使用 UMD 资源方式加载，不引入 Quasar CLI 或 `@quasar/vite-pl
 src/                     Vue 界面、Quasar 加载入口与全局样式
 src/logic/               跨平台搜索等渲染进程逻辑与服务封装
 src/ui/shared/           数据同步面板等跨端共用的界面组件
+src/ui/shared/settings/  设置页共用的音质排序、音频输出、歌词预览、平台名称编辑与样式
 src/ui/shared/SyncConfigTransfer.vue  同步配置导入与导出表单
 src/ui/shared/WebdavDirectoryPicker.vue  WebDAV 目录浏览与新建文件夹表单
 src/ui/desktop/pages/    桌面端主页、搜索页与歌单详情页
@@ -46,6 +48,7 @@ src-tauri/src/sync/transfer.rs  同步配置明文 JSON 导出与批量导入
 src-tauri/src/sync/transfer/qr.rs  同步配置二维码生成与移动端扫码导入
 src-tauri/ios-scanner/         iOS 原生二维码扫描插件
 src-tauri/src/sync/remote/     WebDAV 目录操作与 S3 适配器
+src-tauri/src/update/          GitHub 正式版检查、按平台匹配安装包和下载校验
 src-tauri/src/           命令、服务、状态与平台适配代码
 src-tauri/src/desktop.rs  桌面托盘、主窗口生命周期与透明窗口配置
 src-tauri/tauri.mobile-preview.conf.json  桌面小窗预览手机尺寸界面的 Tauri 配置
@@ -53,7 +56,8 @@ src-tauri/capabilities/  Tauri v2 权限能力配置
 src-tauri/icons/         桌面端与移动端应用图标
 public/                  静态资源与 favicon
 docs/sync.md             音乐库同步配置指南，应用链接指向 GitHub docs-sync 分支
-scripts/                 Android 构建包装、发布版本同步与播放回归测试
+scripts/                 Android 构建包装、发布版本同步、播放与同步调度回归测试
+scripts/sign-android.sh  Android APK 发布签名、版本和签名证书校验
 .github/workflows/       GitHub Actions 打包与发布流程
 .github/release-notes.md Release 正文模板
 artifacts/android/       Android 构建产物（已忽略，不提交）
@@ -87,6 +91,7 @@ pnpm build:web
 
 # 前端播放回归测试（Node.js 22.15+，使用 node:test）
 pnpm test:player
+pnpm test:sync
 
 # 移动端初始化
 pnpm tauri android init
@@ -104,6 +109,7 @@ pnpm android:build --debug --target aarch64 --apk
 cargo fmt --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --lib sync::
+cargo test --manifest-path src-tauri/Cargo.toml --lib update::
 
 # 发布：推送版本标签后由 GitHub Actions 自动打包、创建 draft、上传资产并发布
 git tag v0.1.0
@@ -112,13 +118,18 @@ git push origin v0.1.0
 
 提交前至少运行与改动直接相关的检查。前端改动运行 `pnpm build:web`，播放逻辑改动再运行 `pnpm test:player`，涉及 Tauri 完整构建时运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。Android 工程已纳入版本控制，日常构建直接使用 `pnpm android:build`。Gradle 从 `src-tauri/icons/android/` 读取各密度图标、圆形和自适应图标，避免在 `app/src/main/res` 重复定义启动图标。
 
-发布工作流 `.github/workflows/release.yml` 以标签为唯一版本来源。`prepare` 任务会校验标签并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 同步为标签的基础版本（`v1.2.3-beta.1` 构建为 `1.2.3`，预发布状态只体现在 Release），创建或复用 draft Release；各平台按 Release ID 上传，资产校验通过后自动发布。Android 构建遇到 Gradle 下载依赖返回 HTTP 429 时，依次等待 60 秒、120 秒后重试。任一平台失败时保留 draft，重跑同一标签继续。桌面端固定未签名；Android APK 仍必须签名，未配置持久 keystore 时使用一次性测试证书。
+发布工作流 `.github/workflows/release.yml` 以标签为唯一版本来源。`prepare` 任务会校验标签并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 同步为标签的基础版本（`v1.2.3-beta.1` 构建为 `1.2.3`，预发布状态只体现在 Release），创建或复用 draft Release，各平台按 Release ID 上传，资产校验通过后自动发布。Android 构建遇到 Gradle 下载依赖返回 HTTP 429 时，依次等待 60 秒、120 秒后重试。任一平台失败时保留 draft，重跑同一标签继续。桌面端固定未签名。
+
+Android 两种 APK 由 `bash scripts/sign-android.sh <未签名 APK> <输出 APK> <基础版本号>` 在构建后统一签名。`ANDROID_BUILD_TOOLS_DIR` 指向含 `aapt2` 和 `apksigner` 的目录。Actions 同时配置 `ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEYSTORE_PASSWORD` 时自动签名。两者均缺省时，从当次运行下载 `unsigned-arm64-v8a` 和 `unsigned-universal`，使用本机 `~/.config/strmusic/android-signing/` 下的 `strmusic.p12` 和 `password` 签名。各任务导出后 30 分钟内将对应 APK 上传到 draft，Actions 用 `--verify-only` 复核。包名固定为 `com.stread.strmusic`，别名为 `strmusic`。脚本按 Tauri 版本规则检查 `versionCode` 并校验公开证书指纹，失败时中止发布。私钥和密码仅保存在仓库外。
 
 ## 架构约定
 
-- 音乐库同步由 `src/logic/syncStore.js` 调度。`main` 窗口通过 `library_sync_status`、`browse_webdav_directory`、`configure_library_sync`、`run_library_sync`、`restore_library_backup` 管理同步。网络访问、目录校验、凭据与存档处理留在 Rust，凭据默认仅在本次会话使用，用户设置本机口令后才加密持久化。
-- 同步配置迁移仅向 `main` 开放明文 JSON 文件及二维码导入导出命令。文件格式为 `StrMusic.sync-config` v1，每份最多 1 MiB、32 个同步源。二维码在 Rust 本机生成，UTF-8 数据最多 2952 字节；较密时建议文件导出，超出容量时不生成二维码并提示使用文件。Android 使用 ZXing，iOS 使用 AVFoundation；相机仅在用户点击扫码导入后请求。导出仅包含所选已解锁源的类型、必要连接参数和明文授权凭据，界面须提示请勿随意分享或发送。导入时校验整批数据，跳过重复项，在同一事务中新建配置。本机口令不会导出，仅用于本设备的凭据保护。新源首次同步由用户手动启动。
+- 手机设置首页 `#/settings` 展示偏好摘要，通过 `#/settings?section=...` 进入各项设置。同步表单和二维码预览在当前页内逐层返回，表单和凭据仅由组件管理。桌面设置用横向标签切换分类。两端通过 `src/ui/shared/settings/` 复用控件，设置持久化统一交给 `settingsStore`。
+- 桌面端「基本设置」与手机端「应用更新」复用 `AppUpdatePanel.vue` 与 `src/logic/updateStore.js`。仅 `main` 窗口可调用 `check_app_update`、`download_app_update`、`cancel_app_update`。发布工作流在 `verify` 阶段从 GitHub 的资源信息生成并上传 `strmusic-update.json`。Rust 读取最新正式版清单，兼容缺少清单的旧 Release。下载仅接受最近一次检查匹配到的版本与文件名，地址由 Rust 构造，校验大小和 SHA-256 后通过系统保存窗口交给用户。修改打包命名时同步检查 `update/mod.rs` 与平台匹配测试。
+- 音乐库同步由 `src/logic/syncStore.js` 调度。`main` 窗口通过 `library_sync_status`、`browse_webdav_directory`、`configure_library_sync`、`run_library_sync`、`restore_library_backup` 管理同步。网络访问、目录校验、凭据与存档处理留在 Rust，凭据使用本地随机密钥加密持久化。`sync-device.key` 位于应用数据目录，凭据密文写入 `sync_sources.sealed_secret`，状态接口只暴露 `connected`。旧版凭据需通过「更新授权」重新保存。首个同步源默认自动同步，启动后立即同步一次，此后每分钟检查一次，网络恢复时补查。自动检查在本地内容与云端版本均无变化时跳过快照下载，冲突待确认和本地备份恢复时暂停自动同步。
+- 同步配置迁移仅向 `main` 开放明文 JSON 文件及二维码导入导出命令。文件格式为 `StrMusic.sync-config` v1，每份最多 1 MiB、32 个同步源。二维码在 Rust 本机生成，UTF-8 数据最多 2952 字节；较密时建议文件导出，超出容量时不生成二维码并提示使用文件。Android 使用 ZXing，iOS 使用 AVFoundation；相机仅在用户点击扫码导入后请求。导出仅包含所选同步源的类型、必要连接参数和明文授权凭据，界面须提示请勿随意分享或发送。导入时校验整批数据，跳过重复项，在同一事务中新建配置。首次批量导入时仅第一个源启用自动同步。
 - 音乐库同步仅提供 WebDAV 和 S3。OpenList 使用 WebDAV。`browse_webdav_directory` 通过 `PROPFIND` 只读列出子目录。WebDAV 的 `folder` 以 `/` 开头，表示相对于服务地址的目标目录，`/` 表示直接使用服务地址，空值兼容旧版的 `StrMusic-v1` 子目录。只有新增配置时显式指定 `createFolder` 才能创建文件夹。S3 的 `folder` 为对象前缀。同步界面仅允许打开 GitHub 配置指南的固定地址。
+- 同步仅对 WebDAV 文件 `GET` 手动跟随最多 5 次公网 HTTPS 跳转。直链下载使用独立匿名客户端，通过 Tokio `net` 解析并过滤私有地址，保留签名查询参数，错误信息中隐藏直链。
 - `0002_library_sync.sql` 为已有歌单分配稳定 `sync_id`。系统歌单使用 `liked`，指定歌曲封面通过平台和歌曲编号映射。同步仅导出音乐库数据。云端按版本独立写入快照及封面，校验后发布 `.commit`。本地提交前复查用户修改，在同一事务内保存恢复点、应用合并结果和更新基准。首次双端都有内容、版本分叉、冲突和大批量删除需要用户确认。
 
 - 保持前端 UI、播放器状态、媒体访问和系统集成之间的边界清晰。
