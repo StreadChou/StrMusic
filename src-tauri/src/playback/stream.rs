@@ -83,7 +83,9 @@ struct Cursor {
 pub(super) fn content_range(value: &str) -> Option<(u64, u64, u64)> {
     let (range, size) = value.strip_prefix("bytes ")?.split_once('/')?;
     let (first, last) = range.split_once('-')?;
-    let (first, last, size) = (first.parse().ok()?, last.parse().ok()?, size.parse().ok()?);
+    let first = first.parse::<u64>().ok()?;
+    let last = last.parse::<u64>().ok()?;
+    let size = size.parse::<u64>().ok()?;
     (first <= last && last < size).then(|| (first, last + 1, size))
 }
 
