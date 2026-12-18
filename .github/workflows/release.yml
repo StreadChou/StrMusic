@@ -245,7 +245,17 @@ jobs:
           set -euo pipefail
           args=(--ci --target ${{ matrix.target }} --apk)
           if [ "${{ matrix.split }}" = "true" ]; then args+=(--split-per-abi); fi
-          pnpm android:build "${args[@]}"
+          log="$RUNNER_TEMP/android-build.log"
+          for attempt in 1 2 3; do
+            if pnpm android:build "${args[@]}" 2>&1 | tee "$log"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -q 'Received status code 429 from server' "$log"; then
+              exit 1
+            fi
+            echo "Gradle dependency download rate limited. Retrying in $((60 * attempt)) seconds."
+            sleep "$((60 * attempt))"
+          done
       - name: Select Android artifact
         run: |
           set -euo pipefail

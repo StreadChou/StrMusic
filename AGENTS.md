@@ -112,7 +112,7 @@ git push origin v0.1.0
 
 提交前至少运行与改动直接相关的检查。前端改动运行 `pnpm build:web`，播放逻辑改动再运行 `pnpm test:player`，涉及 Tauri 完整构建时运行 `pnpm build`，涉及 Rust 时同时运行 `cargo fmt` 和 `cargo clippy`。Android 工程已纳入版本控制，日常构建直接使用 `pnpm android:build`。Gradle 从 `src-tauri/icons/android/` 读取各密度图标、圆形和自适应图标，避免在 `app/src/main/res` 重复定义启动图标。
 
-发布工作流 `.github/workflows/release.yml` 以标签为唯一版本来源。`prepare` 任务会校验标签并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 同步为标签的基础版本（`v1.2.3-beta.1` 构建为 `1.2.3`，预发布状态只体现在 Release），创建或复用 draft Release；各平台按 Release ID 上传，资产校验通过后自动发布。任一平台失败时保留 draft，重跑同一标签继续。桌面端固定未签名；Android APK 仍必须签名，未配置持久 keystore 时使用一次性测试证书。
+发布工作流 `.github/workflows/release.yml` 以标签为唯一版本来源。`prepare` 任务会校验标签并把 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 同步为标签的基础版本（`v1.2.3-beta.1` 构建为 `1.2.3`，预发布状态只体现在 Release），创建或复用 draft Release；各平台按 Release ID 上传，资产校验通过后自动发布。Android 构建遇到 Gradle 下载依赖返回 HTTP 429 时，依次等待 60 秒、120 秒后重试。任一平台失败时保留 draft，重跑同一标签继续。桌面端固定未签名；Android APK 仍必须签名，未配置持久 keystore 时使用一次性测试证书。
 
 ## 架构约定
 
