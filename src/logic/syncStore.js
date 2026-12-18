@@ -1,8 +1,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { reactive, watch } from "vue";
-import { refreshSyncedLibrary, useUserLibrary } from "./userLibraryStore";
-import { loadFavoritePlaylists, useFavoritePlaylists } from "./favoritePlaylistStore";
+import { reactive } from "vue";
+import { refreshSyncedLibrary } from "./userLibraryStore";
+import { loadFavoritePlaylists } from "./favoritePlaylistStore";
 
 export const providers = {
   webdav: {
@@ -17,7 +17,7 @@ export const providers = {
 
 export function newSyncForm(kind, device) {
   return {
-    action: "add", password: "", createFolder: false,
+    action: "add", createFolder: false,
     config: {
       kind, label: providers[kind].name, device, endpoint: "", account: "", bucket: "",
       folder: kind === "s3" ? "StrMusic" : "", region: kind === "s3" ? "us-east-1" : "", pathStyle: false,
@@ -97,19 +97,21 @@ export async function exportSyncQr(ids) {
   return preview;
 }
 
-export async function importSyncConfig({ device, localPassword }, scan = false) {
+export async function importSyncConfig({ device }, scan = false) {
   if (scan && !sync.canScanQr) return false;
   let complete = false;
   await task(async () => {
     const command = scan ? "scan_sync_qr" : "import_sync_config";
-    const result = await invoke(command, { request: { device, localPassword } });
+    const result = await invoke(command, { request: { device } });
     if (!result) return;
     const { status, imported, skipped } = result;
+    const first = !sync.sources.length;
     Object.assign(sync, status);
     const duplicates = skipped ? `已跳过 ${skipped} 个重复配置。` : "";
     sync.message = imported
-      ? `已导入 ${imported} 个同步源。${duplicates}请点击「立即同步」完成首次同步。`
+      ? `已导入 ${imported} 个同步源。${duplicates}`
       : duplicates;
+    if (first && imported) scheduleCheck?.();
     complete = true;
   });
   return complete;
@@ -122,10 +124,12 @@ export function configure(request) {
     sync.history = null;
     sync.review = null;
     sync.message = {
-      add: "已验证目录，请点击「立即同步」完成首次同步。",
-      unlock: "已解锁", renew: "已更新授权", remove: "已移除本机配置", automatic: "已更新自动同步设置",
+      add: "同步源已保存", renew: "已更新授权", remove: "已移除本机配置", automatic: "已更新自动同步设置",
     }[action];
-    if (["unlock", "renew", "automatic"].includes(action)) schedule(1500);
+    const active = automaticSource();
+    if (active && (action === "add" ? sync.sources.length === 1 : active.id === request.id)) {
+      scheduleCheck?.();
+    }
   });
 }
 
@@ -162,6 +166,7 @@ export function runSync(id, options = {}) {
         sync.history = { id, revisions: result.revisions, skipped: result.skipped };
       }
     } else {
+      if (result.state === "unchanged") return;
       if (result.changed) await reloadLibrary();
       await loadStatus();
       sync.message = result.pending ? "还有其他设备的版本需要合并，请再次同步。" : "音乐库已同步";
@@ -174,31 +179,47 @@ export function confirmSync() {
   return runSync(id, { restore, decision: { token, mode, answers: mode === "merge" ? [...answers] : [] } });
 }
 
-let timer;
-function schedule(delay = 20000) {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    if (sync.busy || sync.transferring || sync.configuring || sync.review || sync.history || document.hidden || !navigator.onLine) return;
-    const active = sync.sources.find(item => item.automatic && item.unlocked);
-    if (active) void runSync(active.id);
-  }, delay);
+const CHECK_INTERVAL = 60_000;
+let scheduleCheck;
+
+function automaticSource() {
+  return sync.sources.find(item => item.automatic && item.connected);
 }
 
 export function startLibrarySync() {
-  if (!sync.available) return;
-  void task(loadStatus);
-  const { playlists, likedPlaylist, likedTracks } = useUserLibrary();
-  const { favorites } = useFavoritePlaylists();
-  const unwatch = watch([playlists, likedPlaylist, likedTracks, favorites], () => schedule());
-  const resume = () => schedule(1500);
-  const interval = setInterval(resume, 5 * 60 * 1000);
-  document.addEventListener("visibilitychange", resume);
-  window.addEventListener("online", resume);
-  return () => {
-    clearInterval(interval);
+  if (!sync.available || scheduleCheck) return;
+  let stopped = false;
+  let loaded = false;
+  let timer;
+  let lastCheck = 0;
+  async function check() {
+    if (stopped) return;
+    timer = setTimeout(check, CHECK_INTERVAL);
+    if (sync.busy || sync.transferring || sync.configuring || sync.review || sync.history) return;
+    if (!loaded) loaded = await task(loadStatus);
+    if (stopped || !loaded || navigator.onLine === false) return;
+    const active = automaticSource();
+    if (active) {
+      lastCheck = Date.now();
+      await runSync(active.id, { automatic: true });
+    }
+  }
+  function scheduleNow() {
     clearTimeout(timer);
-    unwatch();
+    timer = setTimeout(check, 0);
+  }
+  scheduleCheck = scheduleNow;
+  const resume = () => {
+    if (!document.hidden && Date.now() - lastCheck >= CHECK_INTERVAL) scheduleNow();
+  };
+  void check();
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("online", scheduleNow);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
     document.removeEventListener("visibilitychange", resume);
-    window.removeEventListener("online", resume);
+    window.removeEventListener("online", scheduleNow);
+    scheduleCheck = undefined;
   };
 }

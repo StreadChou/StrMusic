@@ -14,6 +14,7 @@
     "build": "tauri build",
     "build:web": "vite build",
     "test:player": "node --test scripts/test-player.mjs",
+    "test:sync": "node --test scripts/test-sync.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -309,7 +309,7 @@ fn clean_url(url: &Url) -> Result<String, StorageError> {
     Ok(value.to_owned())
 }
 
-fn is_private_host(host: &str) -> bool {
+pub(crate) fn is_private_host(host: &str) -> bool {
     let normalized = host.trim_matches(['[', ']']).to_ascii_lowercase();
     let normalized = normalized.trim_end_matches('.');
     if normalized == "localhost" || normalized.ends_with(".localhost") {
@@ -321,7 +321,7 @@ fn is_private_host(host: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn is_private_ip(ip: IpAddr) -> bool {
+pub(crate) fn is_private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_private_ipv4(ip),
         IpAddr::V6(ip) => is_private_ipv6(ip),

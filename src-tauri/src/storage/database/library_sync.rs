@@ -308,7 +308,7 @@ impl Database {
         let conn = self.connection()?;
         // Leave unsupported configurations intact for previous app versions.
         let mut stmt = conn.prepare(
-            "SELECT id,config,automatic,synced_at,sealed_secret IS NOT NULL FROM sync_sources
+            "SELECT id,config,automatic,synced_at,sealed_secret FROM sync_sources
              WHERE json_extract(config, '$.kind') IN ('webdav', 's3') ORDER BY rowid",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -321,34 +321,17 @@ impl Database {
             ))
         })?;
         rows.map(|row| {
-            let (id, json, automatic, synced_at, remembered) = row?;
+            let (id, json, automatic, synced_at, sealed) = row?;
             Ok(Source {
                 id,
                 config: serde_json::from_str(&json).map_err(|_| invalid(CORRUPT))?,
                 automatic,
                 synced_at,
-                remembered,
-                unlocked: false,
+                sealed,
+                connected: false,
             })
         })
         .collect()
-    }
-    pub fn sync_secret(&self, id: &str) -> DbResult<Vec<u8>> {
-        Ok(self.connection()?.query_row(
-            "SELECT sealed_secret FROM sync_sources WHERE id=?1",
-            [id],
-            |r| r.get(0),
-        )?)
-    }
-    pub fn save_source(
-        &self,
-        id: &str,
-        config: &SourceConfig,
-        sealed: Option<Vec<u8>>,
-    ) -> DbResult<()> {
-        let json = serde_json::to_string(config).map_err(|_| invalid(CORRUPT))?;
-        self.connection()?.execute("INSERT INTO sync_sources(id,config,sealed_secret) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET sealed_secret=excluded.sealed_secret",params![id,json,sealed])?;
-        Ok(())
     }
     pub fn remove_source(&self, id: &str) -> DbResult<()> {
         self.connection()?
@@ -357,18 +340,29 @@ impl Database {
     }
     pub fn insert_sync_sources<'a>(
         &self,
-        sources: impl IntoIterator<Item = (&'a str, &'a SourceConfig, Option<&'a [u8]>)>,
+        sources: impl IntoIterator<Item = (&'a str, &'a SourceConfig, &'a [u8])>,
     ) -> DbResult<()> {
         let conn = self.connection()?;
         let tx = conn.unchecked_transaction()?;
         for (id, config, sealed) in sources {
             let json = serde_json::to_string(config).map_err(|_| invalid(CORRUPT))?;
             tx.execute(
-                "INSERT INTO sync_sources(id,config,sealed_secret) VALUES(?1,?2,?3)",
+                "INSERT INTO sync_sources(id,config,sealed_secret,automatic)
+                 VALUES(?1,?2,?3,NOT EXISTS (SELECT 1 FROM sync_sources))",
                 params![id, json, sealed],
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+    pub fn renew_sync_source(&self, id: &str, sealed: &[u8], enable: bool) -> DbResult<()> {
+        let updated = self.connection()?.execute(
+            "UPDATE sync_sources SET sealed_secret=?1, automatic=automatic OR ?2 WHERE id=?3",
+            params![sealed, enable, id],
+        )?;
+        if updated == 0 {
+            return Err(invalid("同步源已移除"));
+        }
         Ok(())
     }
     pub fn set_automatic(&self, id: &str, enabled: bool) -> DbResult<()> {

@@ -1,12 +1,49 @@
 use super::*;
-use reqwest::{Method, StatusCode};
+use crate::storage::{is_private_host, is_private_ip};
+use reqwest::{Method, StatusCode, dns, header};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 const INVALID_PATH: &str = "请选择有效的 WebDAV 目录，文件夹名称不能是 .、.. 或包含路径分隔符";
 const INVALID_LIST: &str = "WebDAV 返回的目录与请求不匹配，请检查服务地址";
 const CREATE_FAILED: &str =
     "无法新建文件夹（HTTP 405）。请进入可写的挂载目录，若文件夹已存在，请直接选择它。";
+const MAX_REDIRECTS: usize = 5;
+const PROXY_HINT: &str = "使用 OpenList 时，可将对应存储的 WebDAV 策略改为「本地代理」。";
+
+// Filter the actual connection addresses so a second DNS lookup cannot bypass validation.
+struct DownloadResolver;
+
+impl dns::Resolve for DownloadResolver {
+    fn resolve(&self, name: dns::Name) -> dns::Resolving {
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|addr| !is_private_ip(addr.ip()))
+                .collect::<Vec<_>>();
+            Ok(Box::new(addresses.into_iter()) as dns::Addrs)
+        })
+    }
+}
+
+fn download_url(base: &Url, location: &str) -> Option<Url> {
+    let location = location.trim();
+    if location.is_empty() || location.chars().any(char::is_control) {
+        return None;
+    }
+    let url = base.join(location).ok()?;
+    // The configured endpoint is HTTPS. Preserve that scheme on every hop, including relative URLs.
+    if url.scheme() != base.scheme()
+        || is_private_host(url.host_str()?)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.as_str().len() > 16 * 1024
+    {
+        return None;
+    }
+    Some(url)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +119,7 @@ pub(crate) fn directory_url(address: &str, folder: &str) -> Result<Url> {
 
 pub(super) struct Dav {
     client: Client,
+    downloads: Client,
     url: Url,
     account: String,
     password: String,
@@ -91,6 +129,11 @@ impl Dav {
     pub(super) fn new(client: Client, config: &SourceConfig, auth: &Credentials) -> Result<Self> {
         Ok(Self {
             client,
+            downloads: client_builder()
+                .no_proxy()
+                .dns_resolver(Arc::new(DownloadResolver))
+                .build()
+                .map_err(|_| NETWORK)?,
             url: directory_url(&config.endpoint, &config.folder)?,
             account: config.account.clone(),
             password: auth.secret.clone(),
@@ -100,6 +143,7 @@ impl Dav {
     #[cfg(test)]
     pub(super) fn for_test(client: Client, url: Url) -> Self {
         Self {
+            downloads: client.clone(),
             client,
             url,
             account: "test".into(),
@@ -269,7 +313,56 @@ impl Remote for Dav {
         Ok(files)
     }
     async fn read(&self, key: &str, limit: usize) -> Result<Vec<u8>> {
-        bounded(request(self.request(Method::GET, key)?).await?, limit).await
+        let mut res = self
+            .request(Method::GET, key)?
+            .send()
+            .await
+            .map_err(|_| NETWORK)?;
+        let mut redirects = 0;
+        while matches!(res.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if redirects == MAX_REDIRECTS {
+                return Err(format!(
+                    "WebDAV 文件下载跳转次数过多，请检查反向代理。{PROXY_HINT}"
+                ));
+            }
+            let url = res
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
+                .and_then(|location| download_url(res.url(), location))
+                .ok_or_else(|| {
+                    format!(
+                        "WebDAV 下载跳转无效（HTTP {}），需要公网 HTTPS 下载链接。{PROXY_HINT}",
+                        res.status().as_u16()
+                    )
+                })?;
+            drop(res);
+            // OpenList may redirect to a signed storage URL. Only the initial GET uses Basic auth.
+            res =
+                self.downloads.get(url).send().await.map_err(|_| {
+                    format!("无法连接 WebDAV 下载地址，请检查网络和证书。{PROXY_HINT}")
+                })?;
+            redirects += 1;
+        }
+        if redirects > 0 && matches!(res.status().as_u16(), 401 | 403 | 404) {
+            return Err(format!(
+                "WebDAV 下载链接不可用（HTTP {}），请检查下载权限。{PROXY_HINT}",
+                res.status().as_u16()
+            ));
+        }
+        let res = checked(res)?;
+        if res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"))
+        {
+            return Err(format!(
+                "WebDAV 下载返回了网页，请检查服务地址和登录验证。{PROXY_HINT}"
+            ));
+        }
+        bounded(res, limit).await
     }
     async fn write(&self, name: &str, data: Vec<u8>) -> Result<()> {
         let res = self
@@ -286,6 +379,10 @@ impl Remote for Dav {
             StatusCode::FORBIDDEN => {
                 Err("WebDAV 写入被拒绝（HTTP 403），请检查 WebDAV 管理及上传权限".into())
             }
+            status if status.is_redirection() => Err(format!(
+                "WebDAV 写入遇到重定向（HTTP {}），请填写最终服务地址并检查反向代理是否允许 PUT",
+                status.as_u16()
+            )),
             _ => checked(res).map(|_| ()),
         }
     }
@@ -343,18 +440,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn missing_collection_is_read_only_until_explicit_create_and_405_is_actionable() {
+    fn mock_dav(
+        exchanges: Vec<(&'static str, &'static str, &'static str)>,
+    ) -> (Dav, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let listing = r#"<multistatus xmlns="DAV:"><response><href>/dav/drive/my%20sync/</href></response></multistatus>"#;
-            for (method, status, body) in [
-                ("PROPFIND", "404 Not Found", ""),
-                ("MKCOL", "201 Created", ""),
-                ("PROPFIND", "207 Multi-Status", listing),
-                ("MKCOL", "405 Method Not Allowed", ""),
-            ] {
+            for (request, status, body) in exchanges {
                 let (mut socket, _) = listener.accept().unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
@@ -362,21 +454,23 @@ mod tests {
                 let mut reader = BufReader::new(&socket);
                 let mut first = String::new();
                 reader.read_line(&mut first).unwrap();
-                assert_eq!(
-                    first,
-                    format!("{method} /dav/drive/my%20sync/ HTTP/1.1\r\n")
-                );
+                assert_eq!(first, format!("{request} HTTP/1.1\r\n"));
                 let mut size = 0;
+                let mut authenticated = false;
                 loop {
                     let mut line = String::new();
                     assert!(reader.read_line(&mut line).unwrap() > 0);
                     if line == "\r\n" {
                         break;
                     }
-                    if let Some(length) = line.to_lowercase().strip_prefix("content-length: ") {
+                    let line = line.to_ascii_lowercase();
+                    assert!(!line.starts_with("referer:"));
+                    authenticated |= line.starts_with("authorization:");
+                    if let Some(length) = line.strip_prefix("content-length: ") {
                         size = length.trim().parse().unwrap();
                     }
                 }
+                assert_eq!(authenticated, request.contains(" /dav/"));
                 reader.read_exact(&mut vec![0; size]).unwrap();
                 write!(
                     socket,
@@ -386,18 +480,132 @@ mod tests {
                 .unwrap();
             }
         });
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve("dav.example.org", address)
+            .resolve("storage.example.org", address)
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let dav = Dav::for_test(
+            client,
+            "http://dav.example.org/dav/drive/my%20sync/"
+                .parse()
+                .unwrap(),
+        );
+        (dav, server)
+    }
+
+    #[test]
+    fn follows_openlist_download_redirects_without_forwarding_credentials() {
+        let (dav, server) = mock_dav(vec![
+            (
+                "GET /dav/drive/my%20sync/strmusic-v1-x.smc",
+                "302 Found\r\nLocation: /d/file?sign=one",
+                "",
+            ),
+            (
+                "GET /d/file?sign=one",
+                "307 Temporary Redirect\r\nLocation: http://storage.example.org/file?sign=A%2Fb+Z&ttl=20",
+                "",
+            ),
+            ("GET /file?sign=A%2Fb+Z&ttl=20", "200 OK", "data"),
+        ]);
         tauri::async_runtime::block_on(async {
-            let client = Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .unwrap();
-            let dav = Dav::for_test(
-                client,
-                format!("http://{address}/dav/drive/my%20sync/")
-                    .parse()
-                    .unwrap(),
-            );
+            assert_eq!(dav.read("strmusic-v1-x.smc", 4).await.unwrap(), b"data");
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn accepts_long_signed_links_and_checks_each_download_target() {
+        let base = Url::parse("https://dav.example.org/dav/file").unwrap();
+        let signed = format!("https://storage.example.org/file?sign={}", "a".repeat(3000));
+        let target = download_url(&base, &signed).unwrap();
+        assert_eq!(target.as_str(), signed);
+        for invalid in [
+            "",
+            "http://storage.example.org/file",
+            "file:///file",
+            "https://user:pass@storage.example.org/file",
+            "//localhost/file",
+            "//127.0.0.1/file",
+            "https://192.168.1.50/file",
+            "https://[::ffff:127.0.0.1]/file",
+            "/file#fragment",
+        ] {
+            assert!(download_url(&target, invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_redirects_and_checks_the_final_download() {
+        let get = "GET /dav/drive/my%20sync/strmusic-v1-x.smc";
+        let redirect = (get, "302 Found\r\nLocation: /d/file", "");
+        let (dav, server) = mock_dav(vec![
+            (get, "302 Found", ""),
+            (
+                get,
+                "302 Found\r\nLocation: //127.0.0.1/file?sign=secret",
+                "",
+            ),
+            redirect,
+            ("GET /d/file", "200 OK", "oversize"),
+            redirect,
+            (
+                "GET /d/file",
+                "200 OK\r\nContent-Type: text/html; charset=utf-8",
+                "<html>",
+            ),
+            redirect,
+            ("GET /d/file", "403 Forbidden", ""),
+            (
+                "PUT /dav/drive/my%20sync/strmusic-v1-x.smc",
+                "302 Found\r\nLocation: /login",
+                "",
+            ),
+        ]);
+        tauri::async_runtime::block_on(async {
+            let key = "strmusic-v1-x.smc";
+            for expected in ["302", "302", "同步文件过大", "网页", "403"] {
+                let error = dav.read(key, 4).await.unwrap_err();
+                assert!(error.contains(expected), "{error}");
+                assert!(!error.contains("secret"));
+            }
+            let error = dav.write(key, b"data".to_vec()).await.unwrap_err();
+            assert!(error.contains("PUT") && error.contains("302"));
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stops_following_download_redirects_after_five_hops() {
+        let redirect = "302 Found\r\nLocation: /loop";
+        let mut exchanges = vec![("GET /dav/drive/my%20sync/strmusic-v1-x.smc", redirect, "")];
+        exchanges.extend([("GET /loop", redirect, ""); 5]);
+        let (dav, server) = mock_dav(exchanges);
+        tauri::async_runtime::block_on(async {
+            let error = dav.read("strmusic-v1-x.smc", 4).await.unwrap_err();
+            assert!(error.contains("跳转次数过多"));
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn missing_collection_is_read_only_until_explicit_create_and_405_is_actionable() {
+        let listing = r#"<multistatus xmlns="DAV:"><response><href>/dav/drive/my%20sync/</href></response></multistatus>"#;
+        let (dav, server) = mock_dav(vec![
+            ("PROPFIND /dav/drive/my%20sync/", "404 Not Found", ""),
+            ("MKCOL /dav/drive/my%20sync/", "201 Created", ""),
+            (
+                "PROPFIND /dav/drive/my%20sync/",
+                "207 Multi-Status",
+                listing,
+            ),
+            ("MKCOL /dav/drive/my%20sync/", "405 Method Not Allowed", ""),
+        ]);
+        tauri::async_runtime::block_on(async {
             assert!(dav.list().await.unwrap_err().contains("404"));
             dav.create().await.unwrap();
             assert_eq!(dav.create().await.unwrap_err(), CREATE_FAILED);

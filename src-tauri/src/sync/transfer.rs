@@ -1,12 +1,11 @@
 use super::{
-    BUSY, Credentials, Database, Kind, Result, SourceConfig, Status, SyncManager, remote, status,
-    vault, worker,
+    Credentials, Database, Kind, Result, SourceConfig, Status, SyncManager, remote, status, vault,
+    worker,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     io::{Read, Write},
-    sync::Arc,
 };
 use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -95,16 +94,15 @@ fn selected_sources(db: &Database, state: &SyncManager, ids: &[String]) -> Resul
         return Err("每次请选择 1 至 32 个同步源".into());
     }
     let sources = db.sync_sources().map_err(|e| e.to_string())?;
-    let sessions = state.credentials.lock().map_err(|_| BUSY)?;
     let mut entries = Vec::with_capacity(ids.len());
     for id in ids {
         let source = sources
             .iter()
             .find(|s| s.id == *id)
             .ok_or("同步源已移除，请重新选择")?;
-        let session = sessions.get(id).ok_or("请先解锁或连接所选的同步源")?;
-        source.config.validate(session)?;
-        entries.push(Portable::new(&source.config, session));
+        let credentials = state.credentials(source)?;
+        source.config.validate(&credentials)?;
+        entries.push(Portable::new(&source.config, &credentials));
     }
     Ok(ConfigFile {
         format: FORMAT.into(),
@@ -172,7 +170,6 @@ fn install(
     let total = entries.len();
     let existing = db.sync_sources().map_err(|e| e.to_string())?;
     let mut labels: HashSet<_> = existing.iter().map(|s| s.config.label.clone()).collect();
-    let mut sessions = state.credentials.lock().map_err(|_| BUSY)?;
     let mut additions = Vec::new();
     for entry in entries {
         let (mut config, auth) = entry.into_source(request.device.trim())?;
@@ -190,29 +187,16 @@ fn install(
             n += 1;
         }
         let id = Uuid::new_v4().simple().to_string();
-        let sealed = if request.local_password.is_empty() {
-            None
-        } else {
-            Some(vault::seal(&id, &config, &request.local_password, &auth)?)
-        };
-        additions.push(Addition {
-            id,
-            config,
-            sealed,
-            credentials: auth,
-        });
+        let sealed = vault::seal(&state.key_path, &id, &config, &auth)?;
+        additions.push(Addition { id, config, sealed });
     }
     let imported = additions.len();
     db.insert_sync_sources(
         additions
             .iter()
-            .map(|s| (s.id.as_str(), &s.config, s.sealed.as_deref())),
+            .map(|s| (s.id.as_str(), &s.config, s.sealed.as_slice())),
     )
     .map_err(|e| e.to_string())?;
-    for source in additions {
-        sessions.insert(source.id, Arc::new(source.credentials));
-    }
-    drop(sessions);
     Ok(ImportResult {
         status: status(db, state)?,
         imported,
@@ -223,8 +207,7 @@ fn install(
 struct Addition {
     id: String,
     config: SourceConfig,
-    sealed: Option<Vec<u8>>,
-    credentials: Credentials,
+    sealed: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -237,7 +220,6 @@ pub struct ExportRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportRequest {
     device: String,
-    local_password: String,
 }
 
 fn with_file<T>(

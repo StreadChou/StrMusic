@@ -22,14 +22,16 @@ pub trait Remote: Send + Sync {
     async fn write(&self, name: &str, data: Vec<u8>) -> Result<()>;
 }
 
-fn client() -> Result<Client> {
+fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(75))
-        .build()
-        .map_err(|_| NETWORK.into())
+}
+
+fn client() -> Result<Client> {
+    client_builder().build().map_err(|_| NETWORK.into())
 }
 
 pub(super) fn connect(config: &SourceConfig, credentials: &Credentials) -> Result<Box<dyn Remote>> {

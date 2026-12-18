@@ -17,6 +17,8 @@ pub struct Run {
     pub restore: Option<String>,
     #[serde(default)]
     pub history: bool,
+    #[serde(default)]
+    pub automatic: bool,
 }
 #[derive(Deserialize)]
 pub struct Decision {
@@ -47,6 +49,7 @@ pub struct Revision {
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Outcome {
+    Unchanged,
     Done {
         changed: bool,
         pending: bool,
@@ -275,6 +278,11 @@ fn decide(
 }
 
 pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) -> Result<Outcome> {
+    if run.automatic
+        && (!source.automatic || run.history || run.restore.is_some() || run.decision.is_some())
+    {
+        return Err("自动同步设置已变化，请刷新同步源".into());
+    }
     let files = remote.list().await?;
     let catalog = Catalog::from_files(&files)?;
     if run.history {
@@ -304,6 +312,18 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
     let base_id = saved.as_ref().map(|(id, _)| id);
     if base_id.is_some() && catalog.heads.is_empty() {
         return Err("上次同步的版本已从云端消失，已暂停同步，请检查账号和目录".into());
+    }
+    // Published revisions are immutable. A manual sync still re-reads and verifies the archive.
+    if run.automatic
+        && let Some((id, base)) = &saved
+        && catalog.heads.as_slice() == std::slice::from_ref(id)
+        && local == base
+        && files.contains_key(&format!("{PREFIX}{id}.smc"))
+        && local
+            .assets()
+            .all(|key| files.contains_key(&format!("{PREFIX}{key}.cover")))
+    {
+        return Ok(Outcome::Unchanged);
     }
     let mut parents = catalog.heads.clone();
     let mut target = local.clone();

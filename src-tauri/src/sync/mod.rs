@@ -11,11 +11,7 @@ use crate::storage::{AppStorage, Database};
 use engine::{Outcome, Run};
 use model::{Backup, Result};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
@@ -101,8 +97,9 @@ pub struct Source {
     pub config: SourceConfig,
     pub automatic: bool,
     pub synced_at: Option<i64>,
-    pub remembered: bool,
-    pub unlocked: bool,
+    pub connected: bool,
+    #[serde(skip)]
+    pub sealed: Option<Vec<u8>>,
 }
 
 #[derive(Serialize)]
@@ -120,16 +117,10 @@ pub enum Configure {
         create_folder: bool,
         config: SourceConfig,
         credentials: Credentials,
-        password: String,
-    },
-    Unlock {
-        id: String,
-        password: String,
     },
     Renew {
         id: String,
         credentials: Credentials,
-        password: String,
     },
     Automatic {
         id: String,
@@ -140,10 +131,23 @@ pub enum Configure {
     },
 }
 
-#[derive(Default)]
 pub struct SyncManager {
     operation: Mutex<()>,
-    credentials: Mutex<HashMap<String, Arc<Credentials>>>,
+    key_path: PathBuf,
+}
+
+impl SyncManager {
+    pub fn new(key_path: PathBuf) -> Self {
+        Self {
+            operation: Mutex::new(()),
+            key_path,
+        }
+    }
+
+    fn credentials(&self, source: &Source) -> Result<Credentials> {
+        let data = source.sealed.as_ref().ok_or("请先更新同步源授权")?;
+        vault::open(&self.key_path, &source.id, &source.config, data.clone())
+    }
 }
 
 const BUSY: &str = "正在处理其他同步任务，请稍后再试";
@@ -157,9 +161,8 @@ fn source(db: &Database, id: &str) -> Result<Source> {
 
 fn status(db: &Database, state: &SyncManager) -> Result<Status> {
     let mut sources = db.sync_sources().map_err(|e| e.to_string())?;
-    let secrets = state.credentials.lock().map_err(|_| BUSY)?;
     for item in &mut sources {
-        item.unlocked = secrets.contains_key(&item.id);
+        item.connected = state.credentials(item).is_ok();
     }
     Ok(Status {
         sources,
@@ -200,72 +203,53 @@ pub async fn browse_webdav_directory(
 #[tauri::command]
 pub async fn configure_library_sync(app: AppHandle, request: Configure) -> Result<Status> {
     worker(app, move |db, state| {
-        let (id, config, credentials, password, create_folder) = match request {
+        let adding = matches!(request, Configure::Add { .. });
+        let (id, config, credentials, create_folder) = match request {
             Configure::Add {
                 create_folder,
                 config,
                 credentials,
-                password,
             } => (
                 Uuid::new_v4().simple().to_string(),
                 config,
                 credentials,
-                password,
                 create_folder,
             ),
-            Configure::Renew {
-                id,
-                credentials,
-                password,
-            } => {
+            Configure::Renew { id, credentials } => {
                 let config = source(db, &id)?.config;
-                (id, config, credentials, password, false)
-            }
-            Configure::Unlock { id, password } => {
-                let sealed = db.sync_secret(&id).map_err(|e| e.to_string())?;
-                let config = source(db, &id)?.config;
-                let secret = vault::open(&id, &config, &password, sealed)?;
-                state
-                    .credentials
-                    .lock()
-                    .map_err(|_| BUSY)?
-                    .insert(id, Arc::new(secret));
-                return status(db, state);
+                (id, config, credentials, false)
             }
             Configure::Automatic { id, enabled } => {
-                if enabled && source(db, &id)?.synced_at.is_none() {
-                    return Err("请先完成一次手动同步".into());
+                let item = source(db, &id)?;
+                if enabled {
+                    state.credentials(&item)?;
                 }
                 db.set_automatic(&id, enabled).map_err(|e| e.to_string())?;
                 return status(db, state);
             }
             Configure::Remove { id } => {
                 db.remove_source(&id).map_err(|e| e.to_string())?;
-                state.credentials.lock().map_err(|_| BUSY)?.remove(&id);
                 return status(db, state);
             }
         };
         config.validate(&credentials)?;
-        let sealed = if password.is_empty() {
-            None
-        } else {
-            Some(vault::seal(&id, &config, &password, &credentials)?)
-        };
-        let session = Arc::new(credentials);
+        let sealed = vault::seal(&state.key_path, &id, &config, &credentials)?;
         tauri::async_runtime::block_on(async {
             if create_folder {
-                return remote::prepare_directory(&config, &session).await;
+                return remote::prepare_directory(&config, &credentials).await;
             }
-            let adapter = remote::connect(&config, &session)?;
+            let adapter = remote::connect(&config, &credentials)?;
             adapter.list().await.map(|_| ())
         })?;
-        db.save_source(&id, &config, sealed)
-            .map_err(|e| e.to_string())?;
-        state
-            .credentials
-            .lock()
-            .map_err(|_| BUSY)?
-            .insert(id, session);
+        if adding {
+            db.insert_sync_sources([(id.as_str(), &config, sealed.as_slice())])
+                .map_err(|e| e.to_string())?;
+        } else {
+            let sources = status(db, state)?.sources;
+            let first_connection = !sources.iter().any(|item| item.automatic || item.connected);
+            db.renew_sync_source(&id, &sealed, first_connection)
+                .map_err(|e| e.to_string())?;
+        }
         status(db, state)
     })
     .await
@@ -275,13 +259,7 @@ pub async fn configure_library_sync(app: AppHandle, request: Configure) -> Resul
 pub async fn run_library_sync(app: AppHandle, request: Run) -> Result<Outcome> {
     worker(app, move |db, state| {
         let source = source(db, &request.id)?;
-        let session = state
-            .credentials
-            .lock()
-            .map_err(|_| BUSY)?
-            .get(&request.id)
-            .cloned()
-            .ok_or("请先解锁或更新授权")?;
+        let session = state.credentials(&source)?;
         source.config.validate(&session)?;
         tauri::async_runtime::block_on(async {
             tokio::time::timeout(Duration::from_secs(300), async {

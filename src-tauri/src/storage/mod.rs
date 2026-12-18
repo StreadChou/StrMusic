@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, State};
 
 pub use models::*;
 pub(crate) use models::{MusicSourceRuntimeConfig, MusicSourceRuntimeRef};
-pub(crate) use music_source::validate_remote_url;
+pub(crate) use music_source::{is_private_host, is_private_ip, validate_remote_url};
 
 pub struct AppStorage {
     database: Database,
@@ -64,6 +64,9 @@ pub fn initialize(app: &AppHandle) -> Result<(), StorageError> {
         .path()
         .app_data_dir()
         .map_err(|error| StorageError::Io(std::io::Error::other(error.to_string())))?;
+    app.manage(crate::sync::SyncManager::new(
+        app_data_dir.join("sync-device.key"),
+    ));
     app.manage(AppStorage::open(app_data_dir)?);
     Ok(())
 }

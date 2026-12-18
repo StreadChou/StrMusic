@@ -59,7 +59,8 @@ fn config() -> SourceConfig {
 }
 fn device() -> Database {
     let db = Database::open(Path::new(":memory:")).unwrap();
-    db.save_source("id", &config(), None).unwrap();
+    db.insert_sync_sources([("id", &config(), &[][..])])
+        .unwrap();
     db
 }
 fn toggle(db: &Database, id: &str) {
@@ -85,6 +86,7 @@ fn run(db: &Database, cloud: &Cloud, decision: Option<Decision>) -> Result<Outco
         cloud,
         Run {
             id: "id".into(),
+            automatic: false,
             decision,
             history: false,
             restore: None,
@@ -96,6 +98,63 @@ fn sync(db: &Database, cloud: &Cloud) {
         run(db, cloud, None).unwrap(),
         Outcome::Done { .. }
     ));
+}
+
+#[test]
+fn automatic_checks_skip_unchanged_snapshots_and_detect_edits_on_either_side() {
+    let (pc, phone, cloud) = (device(), device(), Cloud::default());
+    let check = |db: &Database| {
+        tauri::async_runtime::block_on(engine::run(
+            db,
+            &source(db, "id").unwrap(),
+            &cloud,
+            Run {
+                id: "id".into(),
+                automatic: true,
+                history: false,
+                restore: None,
+                decision: None,
+            },
+        ))
+    };
+    assert!(matches!(check(&pc), Ok(Outcome::Done { .. })));
+    assert!(matches!(check(&pc), Ok(Outcome::Unchanged)));
+    toggle(&pc, "desktop");
+    assert!(matches!(check(&pc), Ok(Outcome::Done { .. })));
+    assert!(matches!(
+        check(&phone),
+        Ok(Outcome::Done { changed: true, .. })
+    ));
+    toggle(&phone, "mobile");
+    check(&phone).unwrap();
+    assert!(matches!(
+        check(&pc),
+        Ok(Outcome::Done { changed: true, .. })
+    ));
+    assert_eq!(pc.user_library().unwrap().liked_tracks.len(), 2);
+    assert!(matches!(check(&pc), Ok(Outcome::Unchanged)));
+    pc.set_automatic("id", false).unwrap();
+    assert!(check(&pc).is_err());
+}
+
+#[test]
+fn renewing_legacy_credentials_keeps_the_saved_sync_base() {
+    let db = device();
+    let dir = tempfile::tempdir().unwrap();
+    let state = SyncManager::new(dir.path().join("sync-device.key"));
+    let library = db.sync_archive().unwrap();
+    db.commit_sync(&library, &library, "id", "original")
+        .unwrap();
+    db.renew_sync_source("id", &[1; 64], false).unwrap();
+    assert!(!status(&db, &state).unwrap().sources[0].connected);
+    let auth = Credentials {
+        secret: "example".into(),
+    };
+    let data = vault::seal(&state.key_path, "id", &config(), &auth).unwrap();
+    db.renew_sync_source("id", &data, false).unwrap();
+    let source = &status(&db, &state).unwrap().sources[0];
+    assert!(source.connected && source.automatic);
+    assert_eq!(db.sync_base("id").unwrap().unwrap().0, "original");
 }
 
 #[test]
@@ -271,19 +330,23 @@ fn separate_devices_fork_and_merge_both_revisions() {
 
 #[test]
 fn credentials_are_bound_to_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sync-device.key");
     let mut config = config();
     let auth = Credentials {
         secret: "test secret".into(),
     };
-    let encrypted = vault::seal("id", &config, "test password", &auth).unwrap();
+    let encrypted = vault::seal(&path, "id", &config, &auth).unwrap();
     assert_eq!(
-        vault::open("id", &config, "test password", encrypted.clone())
+        vault::open(&path, "id", &config, encrypted.clone())
             .unwrap()
             .secret,
         auth.secret
     );
+    assert!(vault::open(&path, "another-id", &config, encrypted.clone()).is_err());
+    assert!(vault::open(&path, "id", &config, vec![1; 64]).is_err());
     config.endpoint = "https://example.net".into();
-    assert!(vault::open("id", &config, "test password", encrypted).is_err());
+    assert!(vault::open(&path, "id", &config, encrypted).is_err());
 }
 
 #[test]
@@ -367,6 +430,7 @@ fn covers_and_favorites_survive_transfer_and_cloud_restore() {
         &cloud,
         Run {
             id: "id".into(),
+            automatic: false,
             history: true,
             restore: None,
             decision: None,
@@ -385,6 +449,7 @@ fn covers_and_favorites_survive_transfer_and_cloud_restore() {
             &cloud,
             Run {
                 id: "id".into(),
+                automatic: false,
                 history: false,
                 restore: Some(old.clone()),
                 decision,
