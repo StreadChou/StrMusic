@@ -12,13 +12,13 @@ html.mobile-ui #app {
   height: 100%;
 }
 
-.mobile-shell {
+html.mobile-ui {
   --m-bg: #08090e;
   --m-surface: #111319;
   --m-surface-raised: #171a22;
   --m-text: #f7f6f3;
-  --m-muted: #9999a6;
-  --m-faint: #666775;
+  --m-muted: #aaaab5;
+  --m-faint: #898996;
   --m-line: rgba(255, 255, 255, .085);
   --m-line-strong: rgba(255, 255, 255, .14);
   --m-red: #ff4d63;
@@ -28,19 +28,21 @@ html.mobile-ui #app {
   --m-green: #91d7ae;
   --m-safe-top: env(safe-area-inset-top, 0px);
   --m-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --m-tab-height: 70px;
+  --m-safe-left: env(safe-area-inset-left, 0px);
+  --m-safe-right: env(safe-area-inset-right, 0px);
+  --m-tab-height: 63px;
   --m-now-playing-height: 56px;
   --m-dock-clearance: calc(var(--m-tab-height) + var(--m-safe-bottom));
+}
+
+.mobile-shell {
   position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
   isolation: isolate;
-  background:
-    radial-gradient(circle at 82% -8%, rgba(255, 77, 99, .17), transparent 34%),
-    radial-gradient(circle at -16% 35%, rgba(240, 191, 135, .07), transparent 30%),
-    linear-gradient(180deg, #0b0c12 0%, #08090e 52%, #07080c 100%);
+  background: var(--m-bg);
   color: var(--m-text);
   font-family: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -53,22 +55,9 @@ html.mobile-ui #app {
   );
 }
 
-.mobile-shell::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, .014) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, .012) 1px, transparent 1px);
-  background-size: 28px 28px;
-  mask-image: linear-gradient(180deg, #000, transparent 40%);
-  content: "";
-  pointer-events: none;
-}
-
 .mobile-page-host {
   position: absolute;
-  inset: 0;
+  inset: 0 var(--m-safe-right) 0 var(--m-safe-left);
   min-width: 0;
   min-height: 0;
 }
@@ -286,15 +275,15 @@ html.mobile-ui #app {
 
 .m-text-button {
   display: inline-flex;
-  min-height: 30px;
+  min-height: 36px;
   flex: 0 0 auto;
   align-items: center;
   gap: 4px;
   padding: 0;
   border: 0;
   background: transparent;
-  color: #b8b7c1;
-  font-size: 11px;
+  color: var(--m-muted);
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -355,7 +344,7 @@ html.mobile-ui #app {
 }
 
 .m-pill {
-  min-height: 32px;
+  min-height: 36px;
   flex: 0 0 auto;
   padding: 0 13px;
   border: 1px solid var(--m-line);
@@ -363,7 +352,7 @@ html.mobile-ui #app {
   background: rgba(255, 255, 255, .035);
   color: var(--m-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 590;
   white-space: nowrap;
   cursor: pointer;
@@ -570,21 +559,6 @@ textarea.m-input {
   to { background-position: -100% 0; }
 }
 
-.m-route-enter-active,
-.m-route-leave-active {
-  transition: opacity 180ms ease, transform 260ms cubic-bezier(.22, 1, .36, 1);
-}
-
-.m-route-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-.m-route-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
 .m-sheet-fade-enter-active,
 .m-sheet-fade-leave-active {
   transition: opacity 220ms ease;
@@ -607,15 +581,25 @@ textarea.m-input {
 
 @media (min-width: 761px) {
   .mobile-shell {
-    max-width: 520px;
+    max-width: 1024px;
     margin: 0 auto;
-    border-right: 1px solid rgba(255, 255, 255, .075);
-    border-left: 1px solid rgba(255, 255, 255, .075);
     box-shadow: 0 0 90px rgba(0, 0, 0, .5);
   }
+}
 
-  html.mobile-ui .mobile-shell .mobile-now-playing {
-    position: absolute;
+@media (min-width: 761px) and (orientation: portrait) {
+  .mobile-shell { max-width: 520px; }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  html.mobile-ui {
+    --m-tab-height: 47px;
+    --m-now-playing-height: 50px;
+  }
+
+  .mobile-shell .mobile-page-body .m-topbar {
+    min-height: calc(50px + var(--m-safe-top));
+    padding-block: calc(3px + var(--m-safe-top)) 3px;
   }
 }
 
@@ -625,8 +609,6 @@ textarea.m-input {
     animation: none;
   }
 
-  .m-route-enter-active,
-  .m-route-leave-active,
   .m-sheet-fade-enter-active,
   .m-sheet-fade-leave-active,
   .m-sheet-slide-enter-active,

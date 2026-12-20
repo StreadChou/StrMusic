@@ -1,66 +1,22 @@
 <script setup>
+import { vRevealSelection } from "../../shared/usePageScroll";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
+import { discoveryPlatforms } from "../../../logic/platformOptions";
 import { usePlaylistCatalog } from "../../../logic/usePlaylistCatalog";
 import SearchCover from "../components/SearchCover.vue";
 
 const emit = defineEmits(["open-playlist"]);
-const source = ref(defaultDiscoverySource);
-const sort = ref("hot");
-const tag = ref("");
-const primaryFilter = ref("default");
+const props = defineProps({ route: { type: Object, required: true } });
 const secondaryTabsRef = ref(null);
 const canScrollSecondaryLeft = ref(false);
 const canScrollSecondaryRight = ref(false);
-const { page, loading, error, catalog, totalPages, changePage, retry } = usePlaylistCatalog(
-  () => source.value,
-  () => sort.value,
-  () => tag.value,
-);
+const {
+  source, sort, tag, primaryFilter, page, loading, error, catalog, totalPages,
+  sortOptions, primaryFilters, activeGroup, activeChildTags, changePage, retry,
+  chooseSource, chooseSort, choosePrimaryFilter, chooseTag,
+} = usePlaylistCatalog(() => props.route);
+const currentSource = computed(() => discoveryPlatforms.find(item => item.id === source.value));
 
-const currentSource = computed(() => discoveryPlatforms.find((item) => item.id === source.value));
-const sortOptions = computed(() => catalog.value?.sorts || []);
-const primaryFilters = computed(() => [
-  ...(catalog.value?.hot_tags?.length ? [{ id: "hot", name: "热门标签" }] : []),
-  ...(catalog.value?.tag_groups || [])
-    .filter((group) => group.tags?.length)
-    .map((group) => ({ id: `group:${group.name}`, name: group.name })),
-]);
-const activeChildTags = computed(() => {
-  if (primaryFilter.value === "default") return [];
-  if (primaryFilter.value === "hot") return catalog.value?.hot_tags || [];
-  const groupName = primaryFilter.value.slice("group:".length);
-  return catalog.value?.tag_groups?.find((group) => group.name === groupName)?.tags || [];
-});
-const visibleChildTags = computed(() => {
-  return activeChildTags.value;
-});
-watch(primaryFilters, (filters) => {
-  if (!catalog.value || !filters.length) return;
-  if (primaryFilter.value !== "default" && !filters.some((item) => item.id === primaryFilter.value)) {
-    primaryFilter.value = "default";
-    tag.value = "";
-  }
-}, { immediate: true });
-
-function chooseSource(id) {
-  if (source.value === id) return;
-  source.value = id;
-  sort.value = "";
-  tag.value = "";
-  primaryFilter.value = "default";
-}
-function chooseSort(id) {
-  sort.value = id;
-  tag.value = "";
-}
-function chooseTag(id) {
-  tag.value = tag.value === id ? "" : id;
-}
-function choosePrimaryFilter(id) {
-  primaryFilter.value = id;
-  tag.value = "";
-}
 function updateSecondaryScroll() {
   const element = secondaryTabsRef.value;
   if (!element) {
@@ -77,9 +33,8 @@ function scrollSecondary(direction) {
   if (!element) return;
   element.scrollBy({ left: direction * Math.max(180, element.clientWidth * 0.72), behavior: "smooth" });
 }
-watch(visibleChildTags, () => {
+watch(activeChildTags, () => {
   void nextTick(() => {
-    if (secondaryTabsRef.value) secondaryTabsRef.value.scrollLeft = 0;
     updateSecondaryScroll();
   });
 }, { flush: "post" });
@@ -96,6 +51,7 @@ function playCount(value) {
 
 <template>
   <main class="playlist-hub" aria-label="歌单广场">
+    <h1 class="page-heading">歌单广场</h1>
     <section class="playlist-controls" aria-label="歌单筛选">
       <div class="playlist-filter-row playlist-primary-row">
         <div class="playlist-filter-main">
@@ -104,21 +60,21 @@ function playCount(value) {
               <option v-for="item in discoveryPlatforms" :key="item.id" :value="item.id">{{ item.label }}</option>
             </select>
           </label>
-          <nav class="playlist-primary-tabs" aria-label="歌单分类">
-            <button type="button" class="playlist-default-filter" :class="{ active: primaryFilter === 'default' }" @click="choosePrimaryFilter('default')">默认</button>
-            <button v-for="item in primaryFilters" :key="item.id" type="button" :class="{ active: primaryFilter === item.id }" @click="choosePrimaryFilter(item.id)">{{ item.name }}</button>
+          <nav v-reveal-selection="activeGroup" data-page-scroll class="playlist-primary-tabs" aria-label="歌单分类">
+            <button type="button" class="playlist-default-filter" :aria-pressed="primaryFilter === 'default'" :class="{ active: primaryFilter === 'default' }" @click="choosePrimaryFilter('default')">全部</button>
+            <button v-for="item in primaryFilters" :key="item.id" type="button" :aria-pressed="primaryFilter === item.id" :class="{ active: primaryFilter === item.id }" @click="choosePrimaryFilter(item.id)">{{ item.name }}</button>
           </nav>
         </div>
-        <aside class="playlist-sort-side" aria-label="排序方式">
+        <aside v-if="sortOptions.length > 1" class="playlist-sort-side" aria-label="排序方式">
           <nav class="playlist-sort-tabs">
             <button v-for="item in sortOptions" :key="item.id" type="button" :class="{ active: (sort || sortOptions[0]?.id) === item.id }" @click="chooseSort(item.id)">{{ item.name }}</button>
           </nav>
         </aside>
       </div>
-      <div v-if="visibleChildTags.length" class="playlist-filter-row playlist-secondary-row">
+      <div v-if="activeChildTags.length" class="playlist-filter-row playlist-secondary-row">
         <button v-if="canScrollSecondaryLeft" type="button" class="playlist-secondary-arrow" aria-label="向左滚动标签" @click="scrollSecondary(-1)">‹</button>
-        <nav ref="secondaryTabsRef" class="playlist-secondary-tabs" aria-label="歌单二级标签" @scroll="updateSecondaryScroll">
-          <button v-for="item in visibleChildTags" :key="item.id" type="button" :class="{ active: tag === item.id }" @click="chooseTag(item.id)">{{ item.name }}</button>
+        <nav ref="secondaryTabsRef" v-reveal-selection="tag" data-page-scroll class="playlist-secondary-tabs" aria-label="歌单二级标签" @scroll="updateSecondaryScroll">
+          <button v-for="item in activeChildTags" :key="item.id" type="button" :aria-pressed="tag === item.id" :class="{ active: tag === item.id }" @click="chooseTag(tag === item.id ? '' : item.id)">{{ item.name }}</button>
         </nav>
         <button v-if="canScrollSecondaryRight" type="button" class="playlist-secondary-arrow" aria-label="向右滚动标签" @click="scrollSecondary(1)">›</button>
       </div>

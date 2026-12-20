@@ -134,7 +134,13 @@ async function save() {
 }
 
 function summary(item) {
-  return `喜欢 ${item.liked} 首 · 自建 ${item.playlists} 个（${item.tracks - item.liked} 首）· 收藏 ${item.favorites} 个`;
+  const parts = [
+    `喜欢 ${item.liked} 首`, `自建 ${item.playlists} 个（${item.tracks - item.liked} 首）`,
+    `收藏 ${item.favorites} 个`, `音乐源 ${item.musicSources || 0} 个`,
+  ];
+  if (item.mobileSettings) parts.push("手机设置");
+  if (item.desktopSettings) parts.push("桌面设置");
+  return parts.join(" · ");
 }
 function date(seconds) {
   return new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false });
@@ -160,6 +166,11 @@ async function applyConfirmation() {
     <fieldset v-if="review" class="sync-card" :disabled="sync.busy">
       <strong>{{ selectedName }} · {{ review.restore ? "恢复云端版本" : "确认同步" }}</strong>
       <p>{{ review.reason }}</p>
+      <div v-if="review.scripts?.length" class="notice">
+        <strong>请确认这些音乐源的来源</strong>
+        <p v-for="script in review.scripts" :key="script">{{ script }}</p>
+        <p>采用云端音乐源后，播放器会运行已启用的脚本，并从开启自动更新的链接下载新版。</p>
+      </div>
       <div class="versions">
         <div><b>本机</b><p>{{ summary(review.local) }}</p></div>
         <div><b>云端 · {{ review.remote.device }}</b><p>{{ summary(review.remote.summary) }}</p><p>{{ date(review.remote.createdAt) }}</p></div>
@@ -194,7 +205,7 @@ async function applyConfirmation() {
     </fieldset>
     <fieldset v-else-if="confirm" class="sync-card" :disabled="sync.busy">
       <strong>{{ confirm.action === 'restore' ? '恢复本地备份？' : `移除「${confirm.label}」？` }}</strong>
-      <p v-if="confirm.action === 'restore'">将替换本地音乐库，先备份当前数据并暂停自动同步。</p>
+      <p v-if="confirm.action === 'restore'">将恢复备份中的音乐库、音乐源及参与同步的本机设置。恢复前会备份当前数据并暂停自动同步。</p>
       <p v-else>将删除本机的连接配置、凭据和同步基准。云端存档仍保留。</p>
       <div class="actions"><button @click="confirm = null">取消</button><button class="accent" @click="applyConfirmation">确认</button></div>
     </fieldset>
@@ -261,7 +272,7 @@ async function applyConfirmation() {
       <div v-if="!sync.sources.length" class="sync-card empty">
         <SettingsIcon name="sync" />
         <strong>在多台设备上同步音乐库</strong>
-        <p>使用 WebDAV 或 S3 同步喜欢的歌曲、歌单、收藏和自定义封面。</p>
+        <p>使用 WebDAV 或 S3 同步音乐库、音乐源和同类设备的设置。</p>
         <button type="button" class="accent add" :disabled="sync.busy" @click="adding = true"><SettingsIcon name="plus" />添加同步源</button>
       </div>
       <fieldset v-for="source in sync.sources" :key="source.id" class="sync-card source" :disabled="sync.busy">
@@ -290,6 +301,7 @@ async function applyConfirmation() {
         </div>
       </fieldset>
       <button v-if="sync.sources.length" type="button" class="add" :disabled="sync.busy" @click="adding = true"><SettingsIcon name="plus" />添加同步源</button>
+      <p class="pref-note">音乐源脚本和导入链接会保存到云端，请使用自己的私有目录。</p>
       <div class="config-tools">
         <h2 class="pref-heading">迁移配置</h2>
         <div class="pref-group">

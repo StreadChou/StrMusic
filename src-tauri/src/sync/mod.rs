@@ -257,7 +257,7 @@ pub async fn configure_library_sync(app: AppHandle, request: Configure) -> Resul
 
 #[tauri::command]
 pub async fn run_library_sync(app: AppHandle, request: Run) -> Result<Outcome> {
-    worker(app, move |db, state| {
+    let outcome = worker(app.clone(), move |db, state| {
         let source = source(db, &request.id)?;
         let session = state.credentials(&source)?;
         source.config.validate(&session)?;
@@ -270,14 +270,32 @@ pub async fn run_library_sync(app: AppHandle, request: Run) -> Result<Outcome> {
             .map_err(|_| "同步超时，请稍后重试")?
         })
     })
-    .await
+    .await?;
+    if matches!(
+        outcome,
+        Outcome::Done {
+            settings_changed: true,
+            ..
+        }
+    ) {
+        refresh_native_settings(&app);
+    }
+    Ok(outcome)
+}
+
+fn refresh_native_settings(app: &AppHandle) {
+    if let Ok(settings) = app.state::<AppStorage>().get_app_settings() {
+        crate::app_settings::apply_native_settings(app, &settings);
+    }
 }
 
 #[tauri::command]
 pub async fn restore_library_backup(app: AppHandle, id: i64) -> Result<Status> {
-    worker(app, move |db, state| {
+    let restored = worker(app.clone(), move |db, state| {
         db.restore_backup(id).map_err(|e| e.to_string())?;
         status(db, state)
     })
-    .await
+    .await?;
+    refresh_native_settings(&app);
+    Ok(restored)
 }

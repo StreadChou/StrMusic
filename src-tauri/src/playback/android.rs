@@ -83,6 +83,7 @@ enum Action {
     Play,
     Pause,
     Seek,
+    Timer,
     Configure,
     Stop,
 }
@@ -98,6 +99,7 @@ pub struct Control {
     options: Option<Options>,
     autoplay: Option<bool>,
     position: Option<u64>,
+    minutes: Option<u16>,
     #[serde(default)]
     invalidate: bool,
 }
@@ -405,6 +407,7 @@ pub async fn android_playback(app: AppHandle, request: Control) -> Result<(), St
         mut options,
         autoplay,
         position,
+        minutes,
         invalidate,
     } = request;
     if let Some(config) = &mut options {
@@ -460,6 +463,9 @@ pub async fn android_playback(app: AppHandle, request: Control) -> Result<(), St
             Action::Seek if position.is_none_or(|ms| ms > 86_400_000) => {
                 return Err("无效的播放进度".to_owned());
             }
+            Action::Timer if minutes.is_none_or(|value| value > 720) => {
+                return Err("定时关闭时长无效".to_owned());
+            }
             _ => {}
         }
         player.queue.len()
@@ -467,7 +473,7 @@ pub async fn android_playback(app: AppHandle, request: Control) -> Result<(), St
     bridge.handle.run_mobile_plugin_async::<()>("control", json!({
         "events": bridge.events, "action": action, "revision": revision, "sequence": sequence,
         "index": index, "count": count, "autoplay": autoplay, "options": options,
-        "position": position, "invalidate": invalidate,
+        "position": position, "minutes": minutes, "invalidate": invalidate,
     })).await.map_err(|error| format!("Android 播放服务调用失败：{error}"))
 }
 

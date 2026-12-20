@@ -1,6 +1,6 @@
 use super::model::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +63,21 @@ impl Merge<'_> {
 
     pub fn library(&mut self, base: &Library, local: &Library, remote: &Library) -> Library {
         let mut result = Library::empty();
+        result.music_sources = self.sources(base, local, remote);
+        for (platform, prefs) in &local.settings {
+            let merged = if let Some(other) = remote.settings.get(platform) {
+                self.preferences(
+                    base.settings
+                        .get(platform)
+                        .unwrap_or(&Preferences::default()),
+                    prefs,
+                    other,
+                )
+            } else {
+                prefs.clone()
+            };
+            result.settings.insert(*platform, merged);
+        }
         for key in local
             .favorites
             .keys()
@@ -110,6 +125,278 @@ impl Merge<'_> {
             };
             if let Some(playlist) = selected {
                 result.playlists.insert(id.clone(), playlist);
+            }
+        }
+        result
+    }
+
+    // 分叉的两个云端版本可能各自携带对另一类设备偏好的修改。
+    pub fn branch_settings(
+        &mut self,
+        base: Option<&Library>,
+        current: &Library,
+        other: &Library,
+        local: &Library,
+    ) -> BTreeMap<Platform, Preferences> {
+        let mut preserved = other.settings.clone();
+        for (key, left) in &current.settings {
+            if local.settings.contains_key(key) {
+                continue;
+            }
+            let Some(right) = other.settings.get(key) else {
+                preserved.insert(*key, left.clone());
+                continue;
+            };
+            let default = Preferences::default();
+            let original = base.and_then(|v| v.settings.get(key)).unwrap_or(&default);
+            let start = self.conflicts.len();
+            let merged = self.preferences(original, left, right);
+            let label = match key {
+                Platform::Desktop => "桌面设置",
+                Platform::Mobile => "手机设置",
+            };
+            for conflict in &mut self.conflicts[start..] {
+                conflict.label = format!("{label} · {}", conflict.label);
+            }
+            preserved.insert(*key, merged);
+        }
+        preserved
+    }
+
+    fn preferences(
+        &mut self,
+        base: &Preferences,
+        local: &Preferences,
+        remote: &Preferences,
+    ) -> Preferences {
+        let mut out = local.clone();
+        out.locale = self.field(
+            "界面语言",
+            &base.locale,
+            &local.locale,
+            &remote.locale,
+            |v| v.clone().unwrap_or_else(|| "跟随系统".into()),
+        );
+        out.window_control_style = self.field(
+            "窗口按钮样式",
+            &base.window_control_style,
+            &local.window_control_style,
+            &remote.window_control_style,
+            |v| match v {
+                None => "跟随系统".into(),
+                Some(crate::storage::WindowControlStyle::Macos) => "macOS".into(),
+                Some(crate::storage::WindowControlStyle::Windows) => "Windows".into(),
+            },
+        );
+        out.quality_priority = self.field(
+            "音质优先级",
+            &base.quality_priority,
+            &local.quality_priority,
+            &remote.quality_priority,
+            |v| v.join(" → "),
+        );
+        for (key, name) in &mut out.platform_names {
+            *name = self.field(
+                &format!("平台名称 · {key}"),
+                &base.platform_names[key],
+                name,
+                &remote.platform_names[key],
+                Clone::clone,
+            );
+        }
+        // 布尔值只有一个偏离基准的方向，任意一端改动即可采用。
+        let flag = |b: bool, l: bool, r: bool| if l == b { r } else { l };
+        out.power_save_blocker = flag(
+            base.power_save_blocker,
+            local.power_save_blocker,
+            remote.power_save_blocker,
+        );
+        out.pause_on_device_change = flag(
+            base.pause_on_device_change,
+            local.pause_on_device_change,
+            remote.pause_on_device_change,
+        );
+        out.max_output_channel_count = flag(
+            base.max_output_channel_count,
+            local.max_output_channel_count,
+            remote.max_output_channel_count,
+        );
+        let (b, l, r) = (&base.lyrics, &local.lyrics, &remote.lyrics);
+        out.lyrics = crate::storage::LyricSettings {
+            show_translation: flag(b.show_translation, l.show_translation, r.show_translation),
+            show_romanization: flag(
+                b.show_romanization,
+                l.show_romanization,
+                r.show_romanization,
+            ),
+            swap_translation_and_romanization: flag(
+                b.swap_translation_and_romanization,
+                l.swap_translation_and_romanization,
+                r.swap_translation_and_romanization,
+            ),
+            karaoke: flag(b.karaoke, l.karaoke, r.karaoke),
+            playback_traditional: flag(
+                b.playback_traditional,
+                l.playback_traditional,
+                r.playback_traditional,
+            ),
+            download_traditional: flag(
+                b.download_traditional,
+                l.download_traditional,
+                r.download_traditional,
+            ),
+            status_bar: flag(b.status_bar, l.status_bar, r.status_bar),
+        };
+        out
+    }
+
+    fn sources(&mut self, base: &Library, local: &Library, remote: &Library) -> Vec<SourceScript> {
+        if local.music_sources == base.music_sources || local.music_sources == remote.music_sources
+        {
+            return remote.music_sources.clone();
+        }
+        if remote.music_sources == base.music_sources {
+            return local.music_sources.clone();
+        }
+        // A fresh import of today's release and an upgrade from an older release
+        // can have different origins but identical content. Match both forms.
+        let mut identities = BTreeMap::new();
+        for source in base
+            .music_sources
+            .iter()
+            .chain(&local.music_sources)
+            .chain(&remote.music_sources)
+        {
+            if let Some(initial) = &source.initial_digest {
+                identities.entry(&source.digest).or_insert(initial);
+            }
+        }
+        fn key<'a>(
+            source: &'a SourceScript,
+            identities: &BTreeMap<&String, &'a String>,
+        ) -> &'a str {
+            identities
+                .get(&source.digest)
+                .map_or_else(|| source.identity(), |id| id.as_str())
+        }
+        fn by_identity<'a>(
+            items: &'a [SourceScript],
+            identities: &BTreeMap<&String, &'a String>,
+        ) -> BTreeMap<&'a str, &'a SourceScript> {
+            items
+                .iter()
+                .map(|source| (key(source, identities), source))
+                .collect()
+        }
+        let b = by_identity(&base.music_sources, &identities);
+        let l = by_identity(&local.music_sources, &identities);
+        let r = by_identity(&remote.music_sources, &identities);
+        if b.len() != base.music_sources.len()
+            || l.len() != local.music_sources.len()
+            || r.len() != remote.music_sources.len()
+        {
+            return self
+                .choose("音乐源版本重叠", local, remote, |library| {
+                    library
+                        .music_sources
+                        .iter()
+                        .map(|s| format!("{} {}", s.name, s.version))
+                        .collect::<Vec<_>>()
+                        .join("、")
+                })
+                .music_sources
+                .clone();
+        }
+        let common = |library: &Library| {
+            library
+                .music_sources
+                .iter()
+                .map(|source| key(source, &identities).to_owned())
+                .filter(|id| {
+                    b.contains_key(id.as_str())
+                        && l.contains_key(id.as_str())
+                        && r.contains_key(id.as_str())
+                })
+                .collect::<Vec<_>>()
+        };
+        let original = common(base);
+        let left = common(local);
+        let right = common(remote);
+        let primary = if left == original {
+            Side::Remote
+        } else if right == original || left == right {
+            Side::Local
+        } else {
+            self.choose("音乐源排序", Side::Local, Side::Remote, |side| match side {
+                Side::Local => "本地顺序".into(),
+                Side::Remote => "云端顺序".into(),
+            })
+        };
+        let (first, second) = if primary == Side::Remote {
+            (remote, local)
+        } else {
+            (local, remote)
+        };
+        let mut seen = BTreeSet::new();
+        let mut result = Vec::new();
+        for item in first.music_sources.iter().chain(&second.music_sources) {
+            let id = key(item, &identities);
+            if !seen.insert(id) {
+                continue;
+            }
+            let (before, left, right) =
+                (b.get(id).copied(), l.get(id).copied(), r.get(id).copied());
+            let selected = if left == right || left == before {
+                right
+            } else if right == before {
+                left
+            } else if let (Some(a), Some(c)) = (left, right)
+                && a.digest == c.digest
+                && a.source_url == c.source_url
+                && a.name == c.name
+                && a.description == c.description
+                && a.author == c.author
+                && a.homepage == c.homepage
+                && a.version == c.version
+                && a.enabled == c.enabled
+                && a.allowed_platforms == c.allowed_platforms
+                && a.auto_update == c.auto_update
+            {
+                if c.initial_digest.is_some() {
+                    right
+                } else if a.initial_digest.is_some() {
+                    left
+                } else {
+                    right
+                }
+            } else {
+                self.choose(
+                    &format!("音乐源 · {}", item.name),
+                    left,
+                    right,
+                    |source| {
+                        source.map_or_else(
+                            || "已删除".into(),
+                            |s| {
+                                format!(
+                                    "{} · {} · {} · {}{}",
+                                    s.name,
+                                    s.version,
+                                    if s.enabled { "已启用" } else { "已停用" },
+                                    s.allowed_platforms.join(" / "),
+                                    if s.auto_update {
+                                        " · 自动更新"
+                                    } else {
+                                        ""
+                                    }
+                                )
+                            },
+                        )
+                    },
+                )
+            };
+            if let Some(source) = selected {
+                result.push(source.clone());
             }
         }
         result

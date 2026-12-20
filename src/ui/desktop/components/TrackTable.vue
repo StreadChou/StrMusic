@@ -23,6 +23,11 @@ const emit = defineEmits(["virtual-scroll"]);
 const player = usePlayerStore();
 const library = useUserLibrary();
 const scrollArea = ref(null);
+const columnCount = ref(6);
+function updateColumns({ width }) {
+  // Quasar's spacer rows must span only the columns visible at this container width.
+  columnCount.value = width <= 459 ? 4 : width <= 579 ? 5 : 6;
+}
 const likeError = ref("");
 let likeErrorTimer = 0;
 const rowCount = computed(() => Math.max(Number(props.total) || 0, props.rows.length));
@@ -102,10 +107,11 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
 
 <template>
   <div class="track-table">
+    <q-resize-observer :debounce="0" @resize="updateColumns" />
     <p v-if="likeError" class="track-table-error" role="alert">{{ likeError }}</p>
     <div
       ref="scrollArea"
-      class="track-table-scroll"
+      data-page-scroll class="track-table-scroll"
       role="region"
       tabindex="0"
       :aria-label="ariaLabel"
@@ -120,7 +126,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
         :items-fn="rowsForRange"
         :virtual-scroll-item-size="rowHeight"
         :virtual-scroll-sticky-size-start="38"
-        :table-colspan="6"
+        :table-colspan="columnCount"
         :scroll-target="scrollArea"
         @virtual-scroll="emit('virtual-scroll', $event)"
       >
@@ -157,7 +163,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
                 </button>
                 <div class="track-title-copy">
                   <strong :title="track.title">{{ track.title }}</strong>
-                  <small v-if="track.album" :title="track.album">{{ track.album }}</small>
+                  <small v-if="track.artist" :title="track.artist">{{ track.artist }}</small>
                 </div>
               </div>
             </td>
@@ -224,7 +230,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
   border-radius: 6px;
   background: rgba(43, 20, 27, .95);
   color: #ffb5bf;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
 }
@@ -259,7 +265,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
   border-collapse: separate;
   border-spacing: 0;
   color: #c4c4cc;
-  font-size: 12px;
+  font-size: 13px;
 }
 .track-table-caption {
   position: absolute;
@@ -280,7 +286,7 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(18px);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   text-align: left;
 }
@@ -364,13 +370,14 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
 }
 .track-table :deep(.track-title-copy strong) {
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 580;
 }
 .track-table :deep(.track-title-copy small) {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
+  display: none;
 }
 .track-table :deep(.track-like-cell) {
   text-align: center;
@@ -459,15 +466,19 @@ onBeforeUnmount(() => window.clearTimeout(likeErrorTimer));
   50% { opacity: 1; }
 }
 @container (max-width: 579px) {
-  .track-table :deep(table) { min-width: 480px; }
-  .track-table :deep(.track-artist-column),
-  .track-table :deep(.track-artist-cell) { display: none; }
-}
-@container (max-width: 459px) {
-  .track-table :deep(table) { min-width: 340px; }
-  .track-table :deep(.track-title-column) { width: 46%; }
+  .track-table :deep(table) { min-width: 0; }
+  .track-table :deep(.track-title-column) { width: auto; }
   .track-table :deep(.track-album-column),
   .track-table :deep(.track-album-cell) { display: none; }
+}
+@container (max-width: 459px) {
+  .track-table :deep(.track-artist-column),
+  .track-table :deep(.track-artist-cell) { display: none; }
+  .track-table :deep(.track-title-copy small) { display: block; }
+  .track-table :deep(.track-number-column) { width: 32px; }
+  .track-table :deep(.track-like-column) { width: 38px; }
+  .track-table :deep(.track-duration-column) { width: 50px; }
+  .track-table :deep(thead th), .track-table :deep(.track-table-row td) { padding-inline: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .track-placeholder-cover,

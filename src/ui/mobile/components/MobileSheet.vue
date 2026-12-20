@@ -8,6 +8,7 @@ const props = defineProps({
   kicker: { type: String, default: "" },
   subtitle: { type: String, default: "" },
   compact: Boolean,
+  pinnedActions: Boolean,
 });
 const emit = defineEmits(["close"]);
 const panel = ref(null);
@@ -43,9 +44,10 @@ onBeforeUnmount(() => {
         <Transition name="m-sheet-slide" appear>
           <section
             ref="panel"
-            :class="['m-sheet', { 'm-sheet--compact': compact }]"
+            :class="['m-sheet', { 'm-sheet--compact': compact, 'm-sheet--pinned': pinnedActions }]"
             role="dialog"
             aria-modal="true"
+            :aria-label="title"
             tabindex="-1"
           >
             <span class="m-sheet-handle" aria-hidden="true"></span>
@@ -59,7 +61,7 @@ onBeforeUnmount(() => {
                 <MobileIcon name="close" />
               </button>
             </header>
-            <div class="m-sheet-body">
+            <div :key="pinnedActions ? title : ''" class="m-sheet-body">
               <slot />
             </div>
             <footer v-if="$slots.footer" class="m-sheet-footer">
@@ -80,6 +82,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  padding-inline: var(--m-safe-left) var(--m-safe-right);
   background: rgba(3, 4, 8, .68);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
@@ -105,6 +108,15 @@ onBeforeUnmount(() => {
 .m-sheet--compact {
   max-height: 72dvh;
 }
+
+.m-sheet--pinned {
+  display: flex;
+  flex-direction: column;
+}
+.m-sheet--pinned :is(.m-sheet-handle, .m-sheet-header, .m-sheet-footer) { flex: none; }
+.m-sheet--pinned .m-sheet-body { min-height: 64px; overflow-y: auto; overscroll-behavior: contain; }
+.m-sheet--pinned .m-sheet-close { position: relative; }
+.m-sheet--pinned .m-sheet-close::before { content: ""; position: absolute; inset: -6px; }
 
 .m-sheet::-webkit-scrollbar {
   display: none;
@@ -143,6 +155,7 @@ onBeforeUnmount(() => {
 
 .m-sheet-header h2 {
   margin: 0;
+  line-height: 1.45;
   color: var(--m-text);
   font-size: 21px;
   font-weight: 680;
@@ -180,5 +193,23 @@ onBeforeUnmount(() => {
 
 .m-sheet-footer :deep(button) {
   flex: 1;
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .m-sheet {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100% - var(--m-safe-top) - 8px);
+    padding-block: 8px calc(8px + var(--m-safe-bottom));
+    border-radius: 18px 18px 0 0;
+  }
+  .m-sheet-handle, .m-sheet-kicker { display: none; }
+  .m-sheet-header, .m-sheet-footer { flex: none; align-items: center; }
+  .m-sheet-header { padding: 0 0 6px; }
+  .m-sheet-header h2 { font-size: 18px; line-height: 1.35; }
+  .m-sheet-header p { margin-top: 2px; }
+  .m-sheet-close { width: 40px; height: 40px; flex-basis: 40px; }
+  .m-sheet-body { overflow-y: auto; min-height: 64px; padding-top: 8px; }
+  .m-sheet-footer { padding-top: 8px; }
 }
 </style>

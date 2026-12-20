@@ -64,6 +64,8 @@ pub fn run() {
             storage::command::import_music_source_from_url,
             storage::command::update_music_source,
             storage::command::set_music_source_enabled,
+            storage::command::set_music_source_options,
+            storage::command::refresh_music_source,
             storage::command::delete_music_source,
             storage::command::reorder_music_sources,
             playback::commands::resolve_music_url,

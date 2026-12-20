@@ -30,7 +30,7 @@ export async function installQuasar(app) {
     config: {
       dark: true,
       brand: {
-        primary: "#8b5cf6",
+        primary: "#fa405c",
         secondary: "#2dd4bf",
         accent: "#f59e0b",
         dark: "#0b0d13",

@@ -1,12 +1,13 @@
 use super::{error::StorageError, models::MusicSourceOrigin};
-use reqwest::{Client, Url, redirect::Policy};
+use reqwest::{Client, Url, dns, redirect::Policy};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
-pub(super) const MAX_SCRIPT_BYTES: usize = 9_000_000;
+pub(crate) const MAX_SCRIPT_BYTES: usize = 9_000_000;
 const MAX_URL_CHARS: usize = 2048;
 const MAX_FILE_NAME_CHARS: usize = 255;
 const MAX_NAME_CHARS: usize = 120;
@@ -69,6 +70,8 @@ pub(super) fn prepare_local_import(
 
 pub(super) async fn prepare_url_import(value: String) -> Result<PreparedMusicSource, StorageError> {
     let url = validate_remote_url(&value)?;
+    // Keep the subscribed address. A redirect can point to a specific release or expire.
+    let source_url = clean_url(&url)?;
     let client = remote_client()?;
     let mut response = client
         .get(url)
@@ -107,7 +110,7 @@ pub(super) async fn prepare_url_import(value: String) -> Result<PreparedMusicSou
         .map_err(|_| StorageError::InvalidInput("音乐源脚本必须使用 UTF-8 编码".to_owned()))?;
     let fallback_name = name_from_url(&final_url);
     let metadata = parse_metadata(&content, &fallback_name)?;
-    let source_url = clean_url(&final_url)?;
+    validate_remote_url(final_url.as_str())?;
     Ok(PreparedMusicSource {
         name: metadata.name,
         description: metadata.description,
@@ -145,7 +148,10 @@ pub(super) fn prepare_update(
     })
 }
 
-fn parse_metadata(script: &str, fallback_name: &str) -> Result<ScriptMetadata, StorageError> {
+pub(super) fn parse_metadata(
+    script: &str,
+    fallback_name: &str,
+) -> Result<ScriptMetadata, StorageError> {
     if script.is_empty() {
         return Err(StorageError::InvalidInput("音乐源脚本不能为空".to_owned()));
     }
@@ -232,7 +238,7 @@ fn name_from_url(url: &Url) -> String {
         .unwrap_or_else(|| url.host_str().unwrap_or("音乐源").to_owned())
 }
 
-fn clean_file_name(value: &str) -> Result<String, StorageError> {
+pub(super) fn clean_file_name(value: &str) -> Result<String, StorageError> {
     let value = value.trim();
     if value.is_empty()
         || value.chars().count() > MAX_FILE_NAME_CHARS
@@ -353,13 +359,32 @@ fn is_private_ipv6(ip: Ipv6Addr) -> bool {
         || (segments[0] & 0xffc0) == 0xfe80
 }
 
+// Filter the addresses used by the connection, including each redirect.
+pub(crate) struct DownloadResolver;
+
+impl dns::Resolve for DownloadResolver {
+    fn resolve(&self, name: dns::Name) -> dns::Resolving {
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|addr| !is_private_ip(addr.ip()))
+                .collect::<Vec<_>>();
+            Ok(Box::new(addresses.into_iter()) as dns::Addrs)
+        })
+    }
+}
+
 fn remote_client() -> Result<Client, StorageError> {
     Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(DownloadResolver))
         .user_agent("StrMusic/0.1")
         .timeout(Duration::from_secs(15))
         .redirect(Policy::custom(|attempt| {
             if attempt.previous().len() >= MAX_REDIRECTS
                 || validate_remote_url(attempt.url().as_str()).is_err()
+                || (attempt.url().scheme() == "http"
+                    && attempt.previous().iter().any(|url| url.scheme() == "https"))
             {
                 attempt.stop()
             } else {

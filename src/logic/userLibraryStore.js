@@ -181,7 +181,7 @@ export async function refreshSyncedLibrary() {
 export async function loadUserPlaylist(id, { force = false } = {}) {
   const numericId = Number(id);
   if (!numericId) throw new Error("歌单编号无效");
-  if (!isTauri()) throw new Error("用户歌单只能在桌面应用中读取");
+  if (!isTauri()) throw new Error("请在 StrMusic 应用中查看本地歌单");
   if (!force && details.value[numericId]) return details.value[numericId];
   const detail = normalizeDetail(await getUserPlaylist(numericId));
   details.value = { ...details.value, [numericId]: detail };

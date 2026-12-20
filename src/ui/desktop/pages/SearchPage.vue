@@ -1,26 +1,14 @@
 <script setup>
-import { computed } from "vue";
+import { vRevealSelection } from "../../shared/usePageScroll";
 import { searchPlatforms } from "../../../logic/searchService";
 import { useSearchResults } from "../../../logic/useSearchResults";
 import SearchCover from "../components/SearchCover.vue";
 import TrackTable from "../components/TrackTable.vue";
 
-const props = defineProps({
-  query: { type: String, required: true },
-  source: { type: String, required: true },
-  searchType: { type: String, required: true },
-});
+const props = defineProps({ route: { type: Object, required: true } });
 const emit = defineEmits(["search", "open-playlist"]);
-const { page, loading, error, result, totalPages, changePage, retry } = useSearchResults(
-  () => props.query,
-  () => props.source,
-  () => props.searchType,
-);
-const sequenceStart = computed(() => {
-  const pageSize = Number(result.value?.page_size) || 20;
-  const currentPage = Math.max(Number(page.value) || 1, 1);
-  return (currentPage - 1) * pageSize + 1;
-});
+const { query, source, searchType, page, sequenceStart, loading, error, result, totalPages, changePage, retry } =
+  useSearchResults(() => props.route);
 </script>
 
 <template>
@@ -28,7 +16,7 @@ const sequenceStart = computed(() => {
     <header class="search-page-header">
       <div class="search-query-line">
         <div class="search-title-group">
-          <h1>{{ query }}</h1>
+          <h1>{{ query || '搜索音乐' }}</h1>
           <nav class="search-type-tabs" aria-label="搜索类型">
             <button type="button" :aria-pressed="searchType === 'music'" @click="emit('search', query, source, 'music')">歌曲</button>
             <button type="button" :aria-pressed="searchType === 'playlist'" @click="emit('search', query, source, 'playlist')">歌单</button>
@@ -36,7 +24,7 @@ const sequenceStart = computed(() => {
         </div>
         <span v-if="!loading && !error && result?.total" class="search-count">本页 {{ searchType === 'music' ? result.items.length : result.playlists.length }} 项 · 共 {{ result.total }} 项</span>
       </div>
-      <nav class="search-platforms" aria-label="搜索平台">
+      <nav v-reveal-selection="source" class="search-platforms" aria-label="搜索平台">
         <button
           v-for="platform in searchPlatforms"
           :key="platform.id"
@@ -47,13 +35,14 @@ const sequenceStart = computed(() => {
       </nav>
     </header>
 
-    <div v-if="loading" class="search-state" role="status"><q-spinner-dots color="primary" size="32px" /><span>正在搜索音乐平台…</span></div>
+    <div v-if="!query" class="search-state">输入关键词搜索歌曲、歌手或歌单</div>
+    <div v-else-if="loading" class="search-state" role="status"><q-spinner-dots color="primary" size="32px" /><span>正在搜索音乐平台…</span></div>
     <div v-else-if="error" class="search-state search-state-error"><span role="alert">{{ error }}</span><button type="button" @click="retry">重试</button></div>
     <div v-else-if="!result || (searchType === 'music' ? !result.items.length : !result.playlists.length)" class="search-state" role="status">没有找到匹配的{{ searchType === 'music' ? '歌曲' : '歌单' }}</div>
     <section v-else-if="searchType === 'music'" class="search-track-results" aria-label="歌曲列表">
-      <TrackTable :rows="result.items" :sequence-start="sequenceStart" aria-label="歌曲列表" />
+      <TrackTable :source="source" :rows="result.items" :sequence-start="sequenceStart" aria-label="歌曲列表" />
     </section>
-    <section v-else class="search-results" aria-label="歌单列表" tabindex="0">
+    <section v-else data-page-scroll class="search-results" aria-label="歌单列表" tabindex="0">
       <div class="search-playlist-grid">
         <button v-for="playlist in result.playlists" :key="`${playlist.source}-${playlist.id}`" type="button" class="search-playlist-card" @click="emit('open-playlist', playlist)">
           <SearchCover :cover="playlist.cover" />

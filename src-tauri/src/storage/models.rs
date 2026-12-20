@@ -9,6 +9,7 @@ const DEFAULT_MEDIA_DEVICE_ID: &str = "default";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    pub sync_settings: bool,
     pub locale: String,
     pub platform_names: BTreeMap<String, String>,
     pub window_control_style: Option<WindowControlStyle>,
@@ -19,6 +20,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            sync_settings: true,
             locale: crate::locale::DEFAULT_LOCALE.to_owned(),
             platform_names: crate::platform_names::default_display_names(),
             window_control_style: None,
@@ -31,6 +33,7 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAppSettingsRequest {
+    pub sync_settings: Option<bool>,
     pub locale: Option<String>,
     pub platform_names: Option<BTreeMap<String, String>>,
     pub window_control_style: Option<WindowControlStyle>,
@@ -126,9 +129,40 @@ pub struct MusicSource {
     pub file_name: Option<String>,
     pub script_bytes: u64,
     pub enabled: bool,
+    pub allowed_platforms: Vec<String>,
+    pub auto_update: bool,
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+pub(crate) const SOURCE_PLATFORMS: [&str; 5] = ["kw", "kg", "tx", "wy", "mg"];
+
+pub(crate) fn all_source_platforms() -> Vec<String> {
+    SOURCE_PLATFORMS.map(String::from).into()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetMusicSourceOptionsRequest {
+    pub id: i64,
+    pub allowed_platforms: Vec<String>,
+    pub auto_update: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshMusicSourceRequest {
+    pub id: i64,
+    pub automatic: bool,
+    pub file: Option<ImportMusicSourceFileRequest>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicSourceRefresh {
+    pub source: MusicSource,
+    pub updated: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

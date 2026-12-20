@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
@@ -78,6 +79,8 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
     private var source = ""
     private var quality = ""
     private var error = ""
+    private var sleepDeadline = 0L
+    private val sleepTimeout = Runnable { expireSleepTimer() }
     private val disconnected = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (pauseOnDisconnect && desired) pause()
@@ -85,7 +88,7 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
     private val progress = object : Runnable {
         override fun run() {
-            if (!desired || !ready) return
+            if (!desired || !ready || expireSleepTimer()) return
             if (visible) snapshot()
             main.postDelayed(this, if (visible) 500L else 5000L)
         }
@@ -180,10 +183,29 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
                 else publish()
             }
             "seek" -> seek(args.getLong("position"))
+            "timer" -> {
+                setSleepTimer(args.getInt("minutes"))
+                snapshot()
+            }
             "play" -> play()
             "pause" -> pause()
             "stop" -> stopPlayback()
         }
+    }
+
+    private fun setSleepTimer(minutes: Int) {
+        main.removeCallbacks(sleepTimeout)
+        val duration = minutes * 60_000L
+        sleepDeadline = if (duration > 0) SystemClock.elapsedRealtime() + duration else 0L
+        if (duration > 0) main.postDelayed(sleepTimeout, duration)
+    }
+
+    // Handler delays exclude deep sleep. Also check elapsed time on playback and foreground events.
+    private fun expireSleepTimer(): Boolean {
+        if (sleepDeadline == 0L || SystemClock.elapsedRealtime() < sleepDeadline) return false
+        setSleepTimer(0)
+        pause()
+        return true
     }
 
     private fun event(kind: String) {
@@ -265,7 +287,7 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
             }
         }
         audio.setOnCompletionListener {
-            if (audio !== player || !desired) return@setOnCompletionListener
+            if (audio !== player || !desired || expireSleepTimer()) return@setOnCompletionListener
             if (repeat == "one" || (count == 1 && (repeat == "all" || shuffle))) {
                 seek(0)
                 play()
@@ -322,7 +344,7 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
 
     private fun play() {
-        if (count == 0) return
+        if (count == 0 || expireSleepTimer()) return
         if (!ready && !loading) return load(index, true)
         desired = true
         error = ""
@@ -391,8 +413,10 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
 
     fun snapshot(stopped: Boolean = false) {
-        if (count == 0) return
+        if (count == 0 || expireSleepTimer()) return
+        val remaining = (sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         val state = JSObject().put("revision", revision).put("sequence", sequence).put("event", ++eventId)
+            .put("sleepDeadline", if (remaining > 0) System.currentTimeMillis() + remaining else 0L)
             .put("index", index).put("position", currentPosition()).put("duration", duration)
             .put("playing", desired).put("loading", loading).put("error", error).put("stopped", stopped)
             .put("sourceName", source).put("quality", quality)
@@ -481,6 +505,7 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
 
     private fun stopPlayback() {
+        setSleepTimer(0)
         desired = false
         loading = false
         snapshot(stopped = true)

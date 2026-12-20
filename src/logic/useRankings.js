@@ -6,8 +6,9 @@ import {
 } from "./rankingService";
 
 const PAGE_SIZE = 60;
+const MAX_VIRTUAL_TRACKS = 1000;
 
-export function useRankings(getSource) {
+export function useRankings(getSource, getBoard = () => "") {
   const boards = ref([]);
   const boardLoading = ref(false);
   const boardError = ref("");
@@ -25,6 +26,12 @@ export function useRankings(getSource) {
   const selectedBoard = computed(
     () => boards.value.find((board) => board.id === selectedBoardId.value) || null,
   );
+  const displayTotal = computed(() => total.value || selectedBoard.value?.track_count || 0);
+  const virtualTotal = computed(() => Math.min(MAX_VIRTUAL_TRACKS, Math.max(total.value, tracks.value.length)));
+
+  function rowsForRange(from, size) {
+    return Array.from({ length: size }, (_, offset) => tracks.value[from + offset] || null);
+  }
 
   function resetTracks() {
     trackRequestId += 1;
@@ -61,7 +68,7 @@ export function useRankings(getSource) {
         boardError.value = "当前平台暂未返回可用榜单";
         return;
       }
-      selectedBoardId.value = boards.value[0].id;
+      syncBoard();
     } catch (cause) {
       if (requestId !== boardRequestId) return;
       boardError.value = cause?.message || String(cause || "榜单加载失败，请稍后重试");
@@ -96,8 +103,8 @@ export function useRankings(getSource) {
       shouldLoadAll = allRequestPending && !allLoaded.value && firstPage.length > 0;
       allRequestPending = false;
     } catch (cause) {
-      allRequestPending = false;
       if (isCurrentTrackRequest(requestId, boardId, source)) {
+        allRequestPending = false;
         trackError.value = cause?.message || String(cause || "榜单曲目加载失败");
       }
     } finally {
@@ -144,7 +151,7 @@ export function useRankings(getSource) {
   }
 
   function requestAllTracks() {
-    if (!selectedBoardId.value || allLoaded.value || loadingAll.value) return;
+    if (!selectedBoardId.value || allLoaded.value || loadingAll.value || trackError.value) return;
     if (trackLoading.value) {
       allRequestPending = true;
       return;
@@ -152,11 +159,11 @@ export function useRankings(getSource) {
     if (tracks.value.length || total.value) void loadAllTracks();
   }
 
-  function selectBoard(boardId) {
-    if (selectedBoardId.value !== boardId && boards.value.some((board) => board.id === boardId)) {
-      selectedBoardId.value = boardId;
-    }
+  function syncBoard() {
+    const selected = boards.value.find(board => board.id === getBoard());
+    selectedBoardId.value = selected?.id || boards.value[0]?.id || "";
   }
+  watch(getBoard, syncBoard);
 
   function retryTracks() {
     if (trackLoading.value || loadingAll.value) return;
@@ -196,8 +203,9 @@ export function useRankings(getSource) {
     loadingAll,
     allLoaded,
     trackError,
-    total,
-    selectBoard,
+    displayTotal,
+    virtualTotal,
+    rowsForRange,
     requestAllTracks,
     retryBoards: loadBoards,
     retryTracks,

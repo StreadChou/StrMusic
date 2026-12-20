@@ -1,4 +1,4 @@
-use crate::storage::UserTrackInput;
+use crate::storage::{LyricSettings, MusicSourceOrigin, UserTrackInput, WindowControlStyle};
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
@@ -111,24 +111,115 @@ pub struct Playlist {
     pub songs: Vec<Song>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Platform {
+    Desktop,
+    Mobile,
+}
+
+impl Platform {
+    pub const CURRENT: Self = if cfg!(mobile) {
+        Self::Mobile
+    } else {
+        Self::Desktop
+    };
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Preferences {
+    pub locale: Option<String>,
+    pub platform_names: BTreeMap<String, String>,
+    pub window_control_style: Option<WindowControlStyle>,
+    pub lyrics: LyricSettings,
+    pub power_save_blocker: bool,
+    pub max_output_channel_count: bool,
+    pub pause_on_device_change: bool,
+    pub quality_priority: Vec<String>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        let settings = crate::storage::AppSettings::default();
+        Self {
+            locale: None,
+            platform_names: settings.platform_names,
+            window_control_style: None,
+            lyrics: settings.lyrics,
+            power_save_blocker: settings.playback.power_save_blocker,
+            max_output_channel_count: settings.playback.max_output_channel_count,
+            pause_on_device_change: settings.playback.pause_on_device_change,
+            quality_priority: settings.playback.quality_priority,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourceScript {
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_digest: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub author: String,
+    pub version: String,
+    pub homepage: String,
+    pub origin: MusicSourceOrigin,
+    pub source_url: Option<String>,
+    pub file_name: Option<String>,
+    pub enabled: bool,
+    #[serde(default = "crate::storage::all_source_platforms")]
+    pub allowed_platforms: Vec<String>,
+    #[serde(default)]
+    pub auto_update: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl SourceScript {
+    pub fn identity(&self) -> &str {
+        self.initial_digest.as_deref().unwrap_or(&self.digest)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Library {
     pub schema_version: u8,
     pub playlists: BTreeMap<String, Playlist>,
     pub favorites: BTreeMap<String, Favorite>,
+    #[serde(default)]
+    pub music_sources: Vec<SourceScript>,
+    #[serde(default)]
+    pub settings: BTreeMap<Platform, Preferences>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Summary {
     pub liked: usize,
     pub playlists: usize,
     pub tracks: usize,
     pub favorites: usize,
+    pub music_sources: usize,
+    pub desktop_settings: bool,
+    pub mobile_settings: bool,
 }
 
 impl Library {
+    pub fn has_content(&self) -> bool {
+        self.playlists != Self::empty().playlists
+            || !self.favorites.is_empty()
+            || !self.music_sources.is_empty()
+            || self.settings.values().any(|s| *s != Preferences::default())
+    }
+
+    pub fn project(&mut self, platform: Platform, enabled: bool) {
+        self.settings.retain(|key, _| enabled && *key == platform);
+    }
+
     pub fn empty() -> Self {
         let liked = Playlist {
             title: "我喜欢的音乐".into(),
@@ -138,9 +229,11 @@ impl Library {
             songs: vec![],
         };
         Self {
-            schema_version: 1,
+            schema_version: 2,
             playlists: BTreeMap::from([("liked".into(), liked)]),
             favorites: BTreeMap::new(),
+            music_sources: Vec::new(),
+            settings: BTreeMap::new(),
         }
     }
     pub fn summary(&self) -> Summary {
@@ -149,6 +242,9 @@ impl Library {
             playlists: self.playlists.len().saturating_sub(1),
             tracks: self.playlists.values().map(|p| p.songs.len()).sum(),
             favorites: self.favorites.len(),
+            music_sources: self.music_sources.len(),
+            desktop_settings: self.settings.contains_key(&Platform::Desktop),
+            mobile_settings: self.settings.contains_key(&Platform::Mobile),
         }
     }
     pub fn assets(&self) -> impl Iterator<Item = &String> {
@@ -165,6 +261,7 @@ impl Library {
             (old.playlists, new.playlists),
             (old.tracks, new.tracks),
             (old.favorites, new.favorites),
+            (old.music_sources, new.music_sources),
         ]
         .into_iter()
         .any(|(a, b)| (a > 0 && b == 0) || (a.saturating_sub(b) >= 50 && b * 2 < a))
@@ -175,6 +272,8 @@ impl Library {
 pub struct Archive {
     pub library: Library,
     pub assets: BTreeMap<String, String>,
+    #[serde(default)]
+    pub scripts: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

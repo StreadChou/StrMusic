@@ -70,9 +70,10 @@ StrMusic 将搜索、歌单、排行榜、本地歌单和播放队列集中在�
 - Android 后台与锁屏续播、系统媒体控制和音频焦点处理
 - 桌面系统媒体控制支持 macOS「正在播放」、Windows SMTC 和 Linux MPRIS。控制中心与媒体按键可操作当前播放队列
 - 本地歌单、收藏歌单和歌单封面管理
-- 从「系统设置 → 数据同步」将喜欢的歌曲、自建歌单、收藏及自定义封面同步到自己的 WebDAV 目录或 S3 存储桶
+- 从「系统设置 → 数据同步」将喜欢的歌曲、歌单、收藏、封面、音乐源和偏好同步到自己的 WebDAV 目录或 S3 存储桶
 - 全屏播放器、歌词显示、歌词进度跳转和封面切换
-- 从 URL 或本地文件导入 LX Music 自定义音乐源
+- 定时关闭可在桌面底部播放栏或手机全屏播放器点击计时器设置，支持预设和自定义 1 至 720 分钟。到点自动暂停并保留播放进度。切歌和暂停期间继续计时，清空队列时自动取消。定时任务仅对本机本次播放生效。
+- 从 URL 或本地文件导入 LX Music 自定义音乐源，按音乐源选择解析平台和自动更新方式
 - Rust 侧处理网络请求、媒体解析和本地数据存储，前端不直接访问平台接口
 - 移动端响应式布局，并提供 `430 × 900` 桌面预览模式
 
@@ -99,7 +100,11 @@ Android 的 ARM64 和通用版共用同一张长期签名证书。打开新版�
 
 WebDAV 点击「连接并选择目录」后，进入已有目录并选择「使用当前目录」，或点击「新建文件夹」并自定义名称。名称默认为 `StrMusic-v1`，点击「保存」时创建。OpenList 可从 `/dav/` 进入具体的存储挂载目录。其他设备直接选择同一存档目录。
 
-应用会在本机保存授权凭据，重启后自动连接。旧版同步源若提示「更新授权」，请补填一次 WebDAV 应用密码或 S3 密钥。拥有云端目录读取权限的人可以读取压缩存档及封面。
+手机之间共享手机设置，电脑之间共享桌面设置。手机设置首页和桌面「基本设置」的「本地设置 → 同步本机设置」默认开启。关闭后，本机暂停上传和接收偏好，音乐库和音乐源仍在所有设备之间同步。开关和音频输出设备编号仅保存在本机。
+
+在「系统设置 → 音乐源」点开一个音乐源。链接导入的源可以点「检查并更新」，本地导入的源可以点「选择文件更新」。在「高级设置」中可勾选允许解析的平台，默认全选。链接源支持单独开启「自动更新」，默认关闭。开启时和每次启动时检查一次，之后每 24 小时检查一次，发现更新后自动安装。解析平台和自动更新开关随音乐源同步。
+
+应用会在本机保存授权凭据，重启后自动连接。旧版同步源若提示「更新授权」，请补填一次 WebDAV 应用密码或 S3 密钥。拥有云端目录读取权限的人可以读取压缩存档、封面、音乐源脚本和导入链接。请使用私有目录，首次接收已启用的音乐源时核对脚本来源。
 
 每台设备可指定一个自动同步源。应用启动时自动同步一次，随后每分钟检查一次。网络恢复或从系统挂起状态恢复后会补查。两端兼容的修改会自动合并，遇到冲突可逐项选择或以一端为准。「云端历史」展示最近可追溯的 10 个版本，确认恢复后发布一个新版本。替换本地音乐库前自动保留最近 10 份本地恢复记录，恢复本地备份会暂停自动同步。
 
@@ -141,13 +146,27 @@ pnpm dev:web
 pnpm dev-m
 ```
 
+桌面和手机共用页面地址。浏览器窗口宽度切换到 760px 及以下时自动显示手机布局，也可以用 `?ui=mobile#/` 直接预览。桌面端按 `Ctrl+K` 或 `⌘K` 聚焦搜索框。
+
+| 页面 | 示例地址 |
+| --- | --- |
+| 首页 | `#/` |
+| 歌单广场 | `#/playlists?source=kg` |
+| 排行榜 | `#/rankings?source=wy` |
+| 搜索结果 | `#/search?query=晚风&type=playlist` |
+| 我的喜欢、自建歌单、收藏歌单 | `#/library`、`#/library?section=playlists`、`#/library?section=favorites` |
+| 喜欢、公开和本地歌单详情 | `#/playlist/liked`、`#/playlist/remote/wy/123`、`#/playlist/local/1` |
+| 系统设置、歌词显示 | `#/settings`、`#/settings?section=lyrics` |
+| 系统设置 → 音乐源 | `#/settings?section=sources`（兼容旧地址 `#/music-sources`） |
+
 ## 构建
 
 ```bash
 # 仅构建前端
 pnpm build:web
 
-# 播放回归测试（Node.js 22.15+）
+# 前端回归测试（Node.js 22.15+）
+pnpm test:navigation
 pnpm test:player
 pnpm test:sync
 
@@ -214,6 +233,8 @@ bash scripts/sign-android.sh artifacts/android/app-arm64-release-unsigned.apk ar
 
 ```text
 src/                         Vue 界面、状态和跨平台逻辑
+src/logic/                   共享路由、导航、播放和数据服务
+src/ui/shared/               跨端共用界面组件
 src/ui/desktop/              桌面端界面
 src/ui/mobile/               移动端界面
 src-tauri/src/               Rust/Tauri 后端
@@ -222,7 +243,7 @@ src-tauri/src/playback/      音乐源运行时与媒体代理
 src-tauri/src/storage/       SQLite、本地歌单和设置
 src-tauri/src/sync/          音乐库同步、三方合并与云存储适配器
 src-tauri/src/update/        GitHub 正式版检查与安装包下载校验
-scripts/                     Android 构建包装与发布版本同步脚本
+scripts/                     Android 构建包装、发布版本同步与前端回归测试
 .github/workflows/           GitHub Actions 打包与发布流程
 .github/release-notes.md     Release 正文模板
 docs/screenshots/            README 预览截图

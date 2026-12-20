@@ -1,11 +1,8 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import {
-  defaultSearchSource,
-  defaultSearchType,
-  searchMusic,
-  searchPlatforms,
-} from "../../../logic/searchService";
+import { vRevealSelection } from "../../shared/usePageScroll";
+import { computed, nextTick, onActivated, ref, watch } from "vue";
+import { searchPlatforms } from "../../../logic/searchService";
+import { useSearchResults } from "../../../logic/useSearchResults";
 import MobileEmptyState from "../components/MobileEmptyState.vue";
 import MobileIcon from "../components/MobileIcon.vue";
 import MobilePlaylistCard from "../components/MobilePlaylistCard.vue";
@@ -13,68 +10,21 @@ import MobileSubHeader from "../components/MobileSubHeader.vue";
 import MobileTrackList from "../components/MobileTrackList.vue";
 import { showMobileToast } from "../useMobileToast";
 
-const props = defineProps({
-  query: { type: String, default: "" },
-  source: { type: String, default: defaultSearchSource },
-  searchType: { type: String, default: defaultSearchType },
-});
+const props = defineProps({ route: { type: Object, required: true } });
 const emit = defineEmits(["search", "open-playlist", "back"]);
-
-const draft = ref(props.query);
+const { query, source, searchType, page, sequenceStart, loading, error, result, totalPages, changePage, retry } =
+  useSearchResults(() => props.route);
+const draft = ref(query.value);
 const input = ref(null);
-const loading = ref(false);
-const error = ref("");
-const result = ref(null);
-const activePage = ref(1);
-let requestId = 0;
-
+const scroll = ref(null);
 const sourceLabel = computed(
-  () => searchPlatforms.find((platform) => platform.id === props.source)?.label || props.source,
+  () => searchPlatforms.find((platform) => platform.id === source.value)?.label || source.value,
 );
-const totalPages = computed(() => result.value?.total_pages || 1);
-const sequenceStart = computed(() => {
-  const pageSize = Number(result.value?.page_size) || 20;
-  return (Math.max(activePage.value, 1) - 1) * pageSize + 1;
-});
-const hasQuery = computed(() => Boolean(props.query.trim()));
 const items = computed(() => (
-  props.searchType === "music"
+  searchType.value === "music"
     ? result.value?.items || []
     : result.value?.playlists || []
 ));
-
-async function load(page = activePage.value) {
-  if (!props.query.trim()) {
-    result.value = null;
-    loading.value = false;
-    error.value = "";
-    return;
-  }
-  const id = ++requestId;
-  loading.value = true;
-  error.value = "";
-  try {
-    const response = await searchMusic({
-      query: props.query,
-      source: props.source,
-      searchType: props.searchType,
-      page,
-    });
-    if (id !== requestId) return;
-    if (page > response.total_pages && response.total_pages > 0) {
-      await load(response.total_pages);
-      return;
-    }
-    result.value = response;
-    activePage.value = response.page || page;
-  } catch (cause) {
-    if (id === requestId) {
-      error.value = String(cause?.message || cause || "搜索失败，请稍后重试");
-    }
-  } finally {
-    if (id === requestId) loading.value = false;
-  }
-}
 
 function submit(value = draft.value) {
   const query = String(value || "").trim();
@@ -84,17 +34,17 @@ function submit(value = draft.value) {
     return;
   }
   draft.value = query;
-  emit("search", query, props.source, props.searchType);
+  emit("search", query, source.value, searchType.value);
 }
 
 function changeType(type) {
-  if (type === props.searchType) return;
-  emit("search", props.query, props.source, type);
+  if (type === searchType.value) return;
+  emit("search", query.value, source.value, type);
 }
 
-function changeSource(source) {
-  if (source === props.source) return;
-  emit("search", props.query, source, props.searchType);
+function changeSource(id) {
+  if (id === source.value) return;
+  emit("search", query.value, id, searchType.value);
 }
 
 function clear() {
@@ -102,31 +52,19 @@ function clear() {
   nextTick(() => input.value?.focus());
 }
 
-function changePage(target) {
-  if (loading.value || target < 1 || target > totalPages.value) return;
-  void load(target);
-}
-
-watch(() => props.query, (query) => {
-  draft.value = query;
-  activePage.value = 1;
-  void load(1);
-}, { immediate: true });
-
-watch([() => props.source, () => props.searchType], () => {
-  activePage.value = 1;
-  void load(1);
+watch([query, source, searchType, page], () => {
+  draft.value = query.value;
+  if (scroll.value) scroll.value.scrollTop = 0;
 });
-
-onBeforeUnmount(() => {
-  requestId += 1;
+onActivated(() => {
+  if (!query.value) input.value?.focus();
 });
 </script>
 
 <template>
-  <main class="mobile-page-scroll mobile-search-page" aria-label="搜索结果">
+  <main ref="scroll" class="mobile-page-scroll mobile-search-page" aria-label="搜索结果">
     <div class="mobile-page-body">
-      <MobileSubHeader title="搜索结果" kicker="SEARCH / RESULTS" @back="emit('back')">
+      <MobileSubHeader :title="query ? '搜索结果' : '搜索音乐'" @back="emit('back')">
         <template #actions>
           <span class="search-top-note">{{ sourceLabel }}</span>
         </template>
@@ -141,8 +79,8 @@ onBeforeUnmount(() => {
             type="search"
             inputmode="search"
             autocomplete="off"
-            placeholder="歌曲、歌手或专辑"
-            aria-label="搜索歌曲、歌手或专辑"
+            placeholder="歌曲、歌手或歌单"
+            aria-label="搜索歌曲、歌手或歌单"
           />
           <button v-if="draft" type="button" class="search-form-clear" aria-label="清空搜索" @click="clear">
             <MobileIcon name="close" />
@@ -151,7 +89,7 @@ onBeforeUnmount(() => {
         </form>
       </section>
 
-      <template v-if="hasQuery">
+      <template v-if="query">
         <section class="search-result-controls">
           <nav class="search-type-tabs" aria-label="搜索类型">
             <button type="button" :aria-pressed="searchType === 'music'" @click="changeType('music')">歌曲</button>
@@ -162,7 +100,7 @@ onBeforeUnmount(() => {
           </span>
         </section>
 
-        <div class="m-pill-row search-result-sources" aria-label="搜索平台">
+        <div v-reveal-selection="source" class="m-pill-row search-result-sources" aria-label="搜索平台">
           <button
             v-for="platform in searchPlatforms"
             :key="platform.id"
@@ -182,7 +120,7 @@ onBeforeUnmount(() => {
             <span class="m-state-mark"><MobileIcon name="close" /></span>
             <strong>搜索暂时没有回应</strong>
             <p>{{ error }}</p>
-            <button type="button" class="m-secondary-button" @click="load(activePage)">重试</button>
+            <button type="button" class="m-secondary-button" @click="retry">重试</button>
           </div>
           <template v-else-if="items.length">
             <MobileTrackList
@@ -210,9 +148,9 @@ onBeforeUnmount(() => {
         </section>
 
         <footer v-if="totalPages > 1 && !error && !loading" class="search-pagination">
-          <button type="button" :disabled="activePage <= 1" @click="changePage(activePage - 1)">上一页</button>
-          <span>{{ activePage }} / {{ totalPages }}</span>
-          <button type="button" :disabled="activePage >= totalPages" @click="changePage(activePage + 1)">下一页</button>
+          <button type="button" :disabled="page <= 1" @click="changePage(page - 1)">上一页</button>
+          <span>{{ page }} / {{ totalPages }}</span>
+          <button type="button" :disabled="page >= totalPages" @click="changePage(page + 1)">下一页</button>
         </footer>
       </template>
     </div>
@@ -229,7 +167,7 @@ onBeforeUnmount(() => {
 .search-top-note {
   color: #70717d;
   font-family: "SFMono-Regular", monospace;
-  font-size: 8px;
+  font-size: 12px;
   letter-spacing: .08em;
 }
 
@@ -312,7 +250,7 @@ onBeforeUnmount(() => {
   background: var(--m-red);
   color: #fff;
   font: inherit;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 640;
   cursor: pointer;
 }
@@ -348,7 +286,7 @@ onBeforeUnmount(() => {
 
 .search-result-count {
   color: #686974;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .search-result-sources {
@@ -368,7 +306,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 13px;
   color: #82838f;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .search-playlist-grid {
@@ -385,7 +323,7 @@ onBeforeUnmount(() => {
   gap: 18px;
   padding: 24px 20px 8px;
   color: #6d6e79;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .search-pagination button {
@@ -395,7 +333,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, .035);
   color: #c8c6c2;
   font: inherit;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .search-pagination button:disabled {
@@ -404,7 +342,7 @@ onBeforeUnmount(() => {
 
 @media (min-width: 560px) {
   .search-playlist-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
   }
 }
 </style>

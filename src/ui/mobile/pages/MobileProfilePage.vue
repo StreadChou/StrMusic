@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onDeactivated, ref, watch } from "vue";
 import {
   favoriteToPlaylist,
   useFavoritePlaylists,
@@ -13,9 +13,13 @@ import MobilePlaylistEditSheet from "../components/MobilePlaylistEditSheet.vue";
 import MobileTrackList from "../components/MobileTrackList.vue";
 import MobileUserCover from "../components/MobileUserCover.vue";
 import { showMobileToast } from "../useMobileToast";
-import { profilePageState } from "../mobilePageState";
+import { librarySections as tabs } from "../../../logic/routes";
+import { platformDisplayName } from "../../../logic/settingsStore";
 
+const props = defineProps({ section: { type: String, required: true } });
 const emit = defineEmits([
+  "open-section",
+  "open-liked",
   "open-menu",
   "search",
   "open-playlist",
@@ -23,16 +27,10 @@ const emit = defineEmits([
   "open-discover",
 ]);
 
-const tabs = [
-  { id: "liked", label: "我的喜欢" },
-  { id: "playlists", label: "我的歌单" },
-  { id: "favorites", label: "收藏的歌单" },
-];
-
 const player = usePlayerStore();
 const library = useUserLibrary();
 const favorites = useFavoritePlaylists();
-const { activeSection } = profilePageState;
+const activeSection = computed(() => props.section);
 const searchOpen = ref(false);
 const searchDraft = ref("");
 const searchInput = ref(null);
@@ -105,14 +103,9 @@ function clearSearch() {
   void nextTick(() => searchInput.value?.focus());
 }
 
-function selectSection(id) {
-  if (activeSection.value === id) return;
-  activeSection.value = id;
-  profilePageState.scrollTop = 0;
-  void nextTick(() => {
-    if (pageScroll.value) pageScroll.value.scrollTop = 0;
-  });
-}
+watch(activeSection, () => {
+  if (pageScroll.value) pageScroll.value.scrollTop = 0;
+});
 
 function playLiked() {
   if (!likedTracks.value.length) return;
@@ -155,20 +148,13 @@ function playlistMeta(playlist) {
 function favoriteMeta(playlist) {
   return [
     `${Number(playlist?.song_count) || 0} 首歌曲`,
-    playlist?.source_name || playlist?.author || "",
+    platformDisplayName(playlist.source, playlist.author || ""),
   ].filter(Boolean).join(" · ");
 }
 
-onMounted(() => {
-  void loadUserLibrary().catch(() => {});
-  void loadFavoritePlaylists().catch(() => {});
-  void nextTick(() => {
-    if (pageScroll.value) pageScroll.value.scrollTop = profilePageState.scrollTop;
-  });
-});
-
-onBeforeUnmount(() => {
-  profilePageState.scrollTop = pageScroll.value?.scrollTop || 0;
+onDeactivated(() => {
+  closeSearch();
+  closeCreate();
 });
 </script>
 
@@ -194,7 +180,7 @@ onBeforeUnmount(() => {
                 type="button"
                 :class="{ 'is-active': activeSection === tab.id }"
                 :aria-current="activeSection === tab.id ? 'page' : undefined"
-                @click="selectSection(tab.id)"
+                @click="emit('open-section', tab.id)"
               >{{ tab.label }}</button>
             </nav>
             <form v-else key="search" class="profile-header-search" role="search" @submit.prevent="submitSearch">
@@ -236,9 +222,9 @@ onBeforeUnmount(() => {
       <Transition name="profile-section" mode="out-in">
         <section v-if="activeSection === 'liked'" key="liked" class="profile-section">
           <div class="profile-list-head">
-            <span>全部歌曲</span>
+            <button class="liked-detail" type="button" @click="emit('open-liked')">我喜欢的音乐 <MobileIcon name="forward" /></button>
             <span class="profile-list-tools">
-              <small>{{ likedCount }} TRACKS</small>
+              <small>{{ likedCount }} 首</small>
               <button type="button" :disabled="!likedTracks.length" @click="playLiked">
                 <MobileIcon name="play" />
                 播放全部
@@ -257,7 +243,7 @@ onBeforeUnmount(() => {
             <span class="m-state-mark"><MobileIcon name="heart" /></span>
             <strong>喜欢的音乐暂时打不开</strong>
             <p>{{ error }}</p>
-            <button type="button" class="m-secondary-button" @click="loadUserLibrary({ force: true })">重新读取</button>
+            <button type="button" class="m-secondary-button" @click="loadUserLibrary({ force: true }).catch(() => {})">重新读取</button>
           </div>
           <MobileTrackList
             v-else-if="likedTracks.length"
@@ -296,7 +282,7 @@ onBeforeUnmount(() => {
             <span class="m-state-mark"><MobileIcon name="playlist" /></span>
             <strong>我的歌单暂时打不开</strong>
             <p>{{ error }}</p>
-            <button type="button" class="m-secondary-button" @click="loadUserLibrary({ force: true })">重新读取</button>
+            <button type="button" class="m-secondary-button" @click="loadUserLibrary({ force: true }).catch(() => {})">重新读取</button>
           </div>
           <div v-else-if="playlists.length" class="profile-playlist-list" aria-label="我的歌单列表">
             <button
@@ -344,7 +330,7 @@ onBeforeUnmount(() => {
             <span class="m-state-mark"><MobileIcon name="heart" /></span>
             <strong>收藏的歌单暂时打不开</strong>
             <p>{{ favoritesError }}</p>
-            <button type="button" class="m-secondary-button" @click="loadFavoritePlaylists({ force: true })">重新读取</button>
+            <button type="button" class="m-secondary-button" @click="loadFavoritePlaylists({ force: true }).catch(() => {})">重新读取</button>
           </div>
           <div v-else-if="favoriteItems.length" class="profile-playlist-list" aria-label="收藏的歌单列表">
             <button
@@ -387,12 +373,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.profile-page {
-  background:
-    radial-gradient(circle at 88% 1%, rgba(255, 77, 99, .09), transparent 30%),
-    radial-gradient(circle at 5% 38%, rgba(240, 191, 135, .05), transparent 28%),
-    transparent;
+.liked-detail {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--m-text);
+  font-weight: 600;
+  cursor: pointer;
 }
+.liked-detail .mobile-icon { width: 16px; color: var(--m-muted); }
 
 .profile-page-body {
   padding-bottom: calc(34px + var(--m-dock-clearance));
@@ -469,9 +461,9 @@ onBeforeUnmount(() => {
   padding: 0 2px;
   border: 0;
   background: transparent;
-  color: #777884;
+  color: var(--m-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 590;
   white-space: nowrap;
   cursor: pointer;
@@ -597,7 +589,7 @@ onBeforeUnmount(() => {
 .profile-collection-head p {
   margin: 0;
   color: #858590;
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -605,8 +597,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 14px;
-  margin: 25px 20px 9px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 16px 9px;
   padding: 0 3px;
 }
 
@@ -617,10 +610,8 @@ onBeforeUnmount(() => {
 }
 
 .profile-list-head small {
-  color: #585964;
-  font-family: "SFMono-Regular", "Cascadia Code", monospace;
-  font-size: 7px;
-  letter-spacing: .1em;
+  color: var(--m-muted);
+  font-size: 12px;
 }
 
 .profile-list-tools {
@@ -631,7 +622,7 @@ onBeforeUnmount(() => {
 
 .profile-list-tools button {
   display: inline-flex;
-  min-height: 31px;
+  min-height: 36px;
   align-items: center;
   gap: 4px;
   padding: 0 11px;
@@ -640,7 +631,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, .045);
   color: #e6e3de;
   font: inherit;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 590;
   cursor: pointer;
 }
@@ -714,7 +705,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, .045);
   color: #dedcd8;
   font: inherit;
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 590;
   cursor: pointer;
 }
@@ -797,7 +788,7 @@ onBeforeUnmount(() => {
 
 .profile-playlist-copy small {
   color: #7d7e89;
-  font-size: 9.5px;
+  font-size: 12px;
 }
 
 .profile-playlist-row > .mobile-icon {
@@ -853,7 +844,7 @@ onBeforeUnmount(() => {
   }
 
   .profile-header-tabs button {
-    font-size: 10px;
+    font-size: 12px;
   }
 
 }

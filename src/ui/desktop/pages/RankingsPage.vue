@@ -1,6 +1,8 @@
 <script setup>
-import { computed, ref } from "vue";
-import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
+import { vRevealSelection } from "../../shared/usePageScroll";
+import { computed } from "vue";
+import { useNavigation } from "../../../logic/navigation";
+import { discoveryPlatforms } from "../../../logic/platformOptions";
 import { usePlayerStore } from "../../../logic/playerStore";
 import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
@@ -8,9 +10,9 @@ import DesktopIcon from "../components/DesktopIcon.vue";
 import SearchCover from "../components/SearchCover.vue";
 import TrackTable from "../components/TrackTable.vue";
 
-const MAX_VIRTUAL_TRACKS = 1000;
-
-const source = ref(defaultDiscoverySource);
+const props = defineProps({ route: { type: Object, required: true } });
+const { updateRoute } = useNavigation();
+const source = computed(() => props.route.source);
 const player = usePlayerStore();
 const {
   boards,
@@ -22,12 +24,12 @@ const {
   trackLoading,
   loadingAll,
   trackError,
-  total,
-  selectBoard,
+  displayTotal,
+  virtualTotal,
   requestAllTracks,
   retryBoards,
   retryTracks,
-} = useRankings(() => source.value);
+} = useRankings(() => source.value, () => props.route.board);
 
 const numberFormatter = new Intl.NumberFormat("zh-CN");
 const compactFormatter = new Intl.NumberFormat("zh-CN", {
@@ -38,13 +40,9 @@ const compactFormatter = new Intl.NumberFormat("zh-CN", {
 const currentSourceLabel = computed(
   () => platformDisplayName(source.value, source.value),
 );
-const displayTotal = computed(() => total.value || selectedBoard.value?.track_count || 0);
-const virtualTotal = computed(
-  () => Math.min(MAX_VIRTUAL_TRACKS, Math.max(total.value, tracks.value.length)),
-);
 
-function selectSource(sourceId) {
-  if (source.value !== sourceId) source.value = sourceId;
+function chooseSource(id) {
+  if (source.value !== id) updateRoute({ source: id, board: "" });
 }
 
 function boardMeta(board) {
@@ -76,19 +74,17 @@ function handleTrackScroll(details) {
   <main class="rankings-page" aria-label="排行榜">
     <header class="rankings-heading">
       <div class="rankings-heading-copy">
-        <span class="rankings-kicker">LIVE CHARTS</span>
         <div class="rankings-title-line">
           <h1>排行榜</h1>
-          <p>跟随各音乐平台，发现此刻正在流行的声音</p>
         </div>
       </div>
-      <nav class="rankings-platforms" aria-label="榜单平台">
+      <nav v-reveal-selection="source" class="rankings-platforms" aria-label="榜单平台">
         <button
           v-for="platform in discoveryPlatforms"
           :key="platform.id"
           type="button"
           :aria-pressed="source === platform.id"
-          @click="selectSource(platform.id)"
+          @click="chooseSource(platform.id)"
         >{{ platform.label }}</button>
       </nav>
     </header>
@@ -111,7 +107,7 @@ function handleTrackScroll(details) {
           <span>{{ boardError }}</span>
           <button type="button" @click="retryBoards">重试</button>
         </div>
-        <div v-else class="ranking-board-scroll">
+        <div v-else v-reveal-selection="selectedBoardId" data-page-scroll class="ranking-board-scroll">
           <button
             v-for="board in boards"
             :key="board.id"
@@ -119,7 +115,7 @@ function handleTrackScroll(details) {
             class="ranking-board-item"
             :class="{ 'ranking-board-item--active': selectedBoardId === board.id }"
             :aria-pressed="selectedBoardId === board.id"
-            @click="selectBoard(board.id)"
+            @click="updateRoute({ board: board.id })"
           >
             <span class="ranking-board-cover"><SearchCover :cover="board.cover" fill /></span>
             <span class="ranking-board-copy">
@@ -204,7 +200,7 @@ function handleTrackScroll(details) {
   flex: 1;
   min-height: 0;
   flex-direction: column;
-  padding: 22px clamp(14px, 2vw, 24px) 24px;
+  padding: 24px var(--page-edge);
 }
 .rankings-heading {
   display: flex;
@@ -216,16 +212,11 @@ function handleTrackScroll(details) {
   border-bottom: 1px solid var(--line);
 }
 .rankings-heading-copy {
+  flex-shrink: 0;
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 5px;
-}
-.rankings-kicker {
-  color: #8c8c98;
-  font-family: "SFMono-Regular", "Cascadia Code", monospace;
-  font-size: 9px;
-  letter-spacing: .18em;
 }
 .rankings-title-line {
   display: flex;
@@ -236,15 +227,10 @@ function handleTrackScroll(details) {
 }
 .rankings-title-line h1 {
   margin: 0;
-  font-size: clamp(23px, 3vw, 31px);
+  font-size: 28px;
   font-weight: 660;
   letter-spacing: -.035em;
   line-height: 1.2;
-}
-.rankings-title-line p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
 }
 .rankings-platforms {
   display: flex;
@@ -436,7 +422,8 @@ function handleTrackScroll(details) {
     linear-gradient(135deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .018));
 }
 .ranking-hero-art {
-  width: clamp(70px, 8vw, 88px);
+  align-self: center;
+  width: clamp(74px, 9vw, 112px);
   aspect-ratio: 1;
   flex: 0 0 auto;
   overflow: hidden;

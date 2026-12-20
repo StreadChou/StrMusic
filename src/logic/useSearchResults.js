@@ -1,26 +1,35 @@
 import { computed, onScopeDispose, ref, watch } from "vue";
+import { useNavigation } from "./navigation";
 import { searchMusic } from "./searchService";
 
-export function useSearchResults(getQuery, getSource, getSearchType) {
-  const page = ref(1);
+export function useSearchResults(getRoute) {
+  const { updateRoute, route: currentRoute } = useNavigation();
+  const query = computed(() => getRoute().query);
+  const source = computed(() => getRoute().source);
+  const searchType = computed(() => getRoute().searchType);
+  const page = computed(() => getRoute().page);
   const loading = ref(false);
   const error = ref("");
   const result = ref(null);
-  const totalPages = computed(() => result.value?.total_pages ?? 1);
+  const totalPages = computed(() => result.value?.total_pages || 1);
+  const sequenceStart = computed(() => (page.value - 1) * (result.value?.page_size || 20) + 1);
   let requestId = 0;
-  let requestedPage = 1;
 
-  async function load(targetPage) {
+  async function load() {
     const id = ++requestId;
-    requestedPage = targetPage;
-    loading.value = true;
+    result.value = null;
     error.value = "";
+    loading.value = Boolean(query.value);
+    if (!query.value) return;
     try {
-      const response = await searchMusic({ query: getQuery(), source: getSource(), searchType: getSearchType(), page: targetPage });
+      const response = await searchMusic(getRoute());
       if (id !== requestId) return;
-      if (targetPage > response.total_pages) return load(response.total_pages);
+      const lastPage = response.total_pages || 1;
+      if (page.value > lastPage) {
+        if (getRoute() === currentRoute.value) updateRoute({ page: lastPage });
+        return;
+      }
       result.value = response;
-      page.value = response.page;
     } catch (cause) {
       if (id === requestId) error.value = cause?.message || String(cause || "搜索失败，请稍后重试");
     } finally {
@@ -28,18 +37,11 @@ export function useSearchResults(getQuery, getSource, getSearchType) {
     }
   }
 
-  function changePage(targetPage) {
-    if (!loading.value && targetPage !== page.value && targetPage >= 1 && targetPage <= totalPages.value) {
-      void load(targetPage);
-    }
+  function changePage(target) {
+    if (!loading.value && target >= 1 && target <= totalPages.value) updateRoute({ page: target });
   }
 
-  watch([getQuery, getSource, getSearchType], () => {
-    result.value = null;
-    page.value = 1;
-    void load(1);
-  }, { immediate: true });
+  watch([query, source, searchType, page], load, { immediate: true });
   onScopeDispose(() => { requestId += 1; });
-
-  return { page, loading, error, result, totalPages, changePage, retry: () => load(requestedPage) };
+  return { query, source, searchType, page, sequenceStart, loading, error, result, totalPages, changePage, retry: load };
 }

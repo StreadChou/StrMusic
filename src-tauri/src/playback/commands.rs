@@ -66,10 +66,12 @@ pub(super) async fn prefetch_validated(
     request: ValidatedPlaybackRequest,
 ) -> Result<ResolvedMusicUrl, String> {
     let sources = storage
-        .enabled_music_source_refs()
+        .enabled_music_source_refs(request.source.as_id())
         .map_err(|error| error.to_string())?;
     if sources.is_empty() {
-        return Err("没有已启用的音乐源，请先在「音乐源」页面启用一个 LX Music 脚本".to_owned());
+        return Err(
+            "没有可用的音乐源，请在「系统设置 → 音乐源」启用脚本并允许解析当前平台".to_owned(),
+        );
     }
     let prefetch = async {
         let request = &request;
@@ -103,10 +105,12 @@ pub(super) async fn resolve_validated(
     request_id: Option<u64>,
 ) -> Result<ResolvedMusicUrl, String> {
     let sources = storage
-        .enabled_music_source_refs()
+        .enabled_music_source_refs(request.source.as_id())
         .map_err(|error| error.to_string())?;
     if sources.is_empty() {
-        return Err("没有已启用的音乐源，请先在「音乐源」页面启用一个 LX Music 脚本".to_owned());
+        return Err(
+            "没有可用的音乐源，请在「系统设置 → 音乐源」启用脚本并允许解析当前平台".to_owned(),
+        );
     }
     let source_count = sources.len();
     let (result_sender, result_receiver) = mpsc::channel(source_count.saturating_add(1));
@@ -240,7 +244,7 @@ async fn resolve_from_source(
         Err(error) => return Err(format!("{}：{error}", source.name)),
     }
     let config = storage
-        .music_source_runtime_config(source.id)
+        .music_source_runtime_config(source, request.source.as_id())
         .map_err(|error| format!("{}：{error}", source.name))?;
     runtime
         .ensure_ready(config)

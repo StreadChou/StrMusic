@@ -3,6 +3,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { reactive } from "vue";
 import { refreshSyncedLibrary } from "./userLibraryStore";
 import { loadFavoritePlaylists } from "./favoritePlaylistStore";
+import { refreshSyncedSettings } from "./settingsStore";
+import { refreshSyncedMusicSources } from "./musicSourceStore";
 
 export const providers = {
   webdav: {
@@ -133,8 +135,13 @@ export function configure(request) {
   });
 }
 
-async function reloadLibrary() {
-  await Promise.all([refreshSyncedLibrary(), loadFavoritePlaylists({ force: true })]);
+async function reloadLibrary({ sourcesChanged = true, settingsChanged = true } = {}) {
+  await Promise.all([
+    refreshSyncedLibrary(),
+    loadFavoritePlaylists({ force: true }),
+    sourcesChanged && refreshSyncedMusicSources(),
+    settingsChanged && refreshSyncedSettings(),
+  ]);
 }
 
 export function restoreBackup(id) {
@@ -143,7 +150,7 @@ export function restoreBackup(id) {
     sync.review = null;
     sync.history = null;
     await reloadLibrary();
-    sync.message = "本地音乐库已恢复，自动同步已暂停。";
+    sync.message = "本地备份已恢复，自动同步已暂停。";
   });
 }
 
@@ -167,9 +174,9 @@ export function runSync(id, options = {}) {
       }
     } else {
       if (result.state === "unchanged") return;
-      if (result.changed) await reloadLibrary();
+      if (result.changed) await reloadLibrary(result);
       await loadStatus();
-      sync.message = result.pending ? "还有其他设备的版本需要合并，请再次同步。" : "音乐库已同步";
+      sync.message = result.pending ? "还有其他设备的版本需要合并，请再次同步。" : "同步完成";
     }
   });
 }

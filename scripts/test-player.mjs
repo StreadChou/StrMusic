@@ -168,6 +168,65 @@ test("暂停优先于延迟完成的 play()", async () => {
   assert.equal(player.isLoading, false);
 });
 
+test("定时关闭跨切歌、暂停和重新计时，到点保留队列和进度", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  await assert.rejects(player.setSleepTimer(5), /选择歌曲/);
+  player.playFromList(tracks, 0, "kw");
+  await tick();
+  await player.setSleepTimer(1);
+  for (const invalid of [-1, 1.5, 721, NaN]) await assert.rejects(player.setSleepTimer(invalid), /分钟/);
+  assert.equal(player.sleepDeadline, 61_000);
+  player.pause();
+  t.mock.timers.tick(30_000);
+  player.next();
+  await tick();
+  assert.equal(player.sleepDeadline, 61_000);
+  player.seek(42);
+  await player.setSleepTimer(2);
+  t.mock.timers.tick(30_000);
+  fireTimers(60_000);
+  assert.equal(player.isPlaying, true);
+  t.mock.timers.tick(90_000);
+  fireTimers(120_000);
+  assert.equal(player.sleepDeadline, 0);
+  assert.equal(player.isPlaying, false);
+  assert.equal(audio.paused, true);
+  assert.equal(player.queueLength, 3);
+  assert.equal(player.positionSeconds, 42);
+  assert.equal(player.currentIndex, 1);
+  player.resume();
+  assert.equal(player.isPlaying, true);
+  assert.equal(audio.currentTime, 42);
+});
+
+test("取消或清空队列解除定时，延迟触发时优先于单曲循环和加载完成", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const pending = Promise.withResolvers();
+  intercept = cmd => cmd === "resolve_music_url" ? pending.promise : undefined;
+  player.playFromList(tracks, 0, "kw");
+  await player.setSleepTimer(1);
+  t.mock.timers.tick(60_000);
+  pending.resolve(resolved("A", "late"));
+  await tick();
+  assert.equal(player.sleepDeadline, 0);
+  assert.equal(player.isPlaying, false);
+  player.resume();
+  await player.setSleepTimer(720);
+  await player.setSleepTimer(0);
+  assert.equal(player.sleepDeadline, 0);
+  assert.equal(player.isPlaying, true);
+  player.toggleRepeat();
+  await player.setSleepTimer(1);
+  t.mock.timers.tick(60_001);
+  audio.dispatchEvent(new Event("ended"));
+  assert.equal(player.isPlaying, false);
+  assert.equal(player.sleepDeadline, 0);
+  await player.setSleepTimer(10);
+  player.clearQueue();
+  assert.equal(player.sleepDeadline, 0);
+  assert.equal([...timers.values()].includes(600_000), false);
+});
+
 test("音乐源变更淘汰预取，随机和清空队列时取消歌单预测", async () => {
   player.playFromList(tracks, 0, "kw");
   await tick();
@@ -212,7 +271,17 @@ test("Android 按顺序执行加载和暂停，忽略旧快照并处理系统停
   assert.equal(state.currentIndex, 1);
   assert.equal(state.isPlaying, false);
   assert.equal(state.positionSeconds, 3.7);
-  emit({ event: 5, stopped: true });
+  await bridge.setSleepTimer(30);
+  const timer = commands("android_playback").at(-1).args.request;
+  assert.equal(timer.action, "timer");
+  assert.equal(timer.minutes, 30);
+  emit({ event: 5, sequence: timer.sequence, sleepDeadline: 105000, playing: true });
+  emit({ event: 6, sleepDeadline: 0 });
+  assert.equal(state.sleepDeadline, 105000);
+  emit({ event: 7, sequence: timer.sequence, sleepDeadline: 0, playing: false });
+  assert.equal(state.sleepDeadline, 0);
+  assert.equal(state.isPlaying, false);
+  emit({ event: 8, sequence: timer.sequence, stopped: true });
   assert.equal(stopped, true);
 });
 

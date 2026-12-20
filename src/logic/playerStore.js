@@ -19,16 +19,8 @@ import { musicSourceRevision } from "./musicSourceStore";
 import { createAndroidPlayback, nativeAndroid } from "./androidPlayback";
 import { bindMediaSession } from "./mediaSession";
 
-const navigationItems = [
-  { id: "home", label: "主页", icon: "home" },
-  { id: "library", label: "我的歌单", icon: "library_music" },
-  { id: "playlists", label: "歌单广场", icon: "playlist" },
-  { id: "rankings", label: "排行榜", icon: "ranking" },
-  { id: "music-sources", label: "音乐源", icon: "source" },
-  { id: "settings", label: "系统设置", icon: "settings" },
-];
-
 const repeatModes = ["all", "one", "off"];
+export const MAX_SLEEP_MINUTES = 720;
 // A URL can reach "playing" and fail decoding moments later; keep backups until playback settles.
 const RESOLUTION_CONFIRM_DELAY_MS = 1000;
 const MAX_PREFETCH_ENTRIES = 4;
@@ -48,6 +40,7 @@ const state = reactive({
   resolvedSourceName: "",
   resolvedQuality: "",
   audioOutputError: "",
+  sleepDeadline: 0,
 });
 
 const settings = useSettingsStore();
@@ -59,6 +52,7 @@ let pendingSeekSeconds = 0;
 let playbackBlocked = false;
 let sleepInhibitorApplied = false;
 let sleepInhibitorQueue = Promise.resolve();
+let sleepTimeout = null;
 let audioPreferenceGeneration = 0;
 let audioOutputSnapshot = "";
 let audioOutputSnapshotReady = false;
@@ -131,6 +125,39 @@ function pausePlaybackInternal() {
   resolutionAutoplay = false;
   if (native) native.control("pause");
   else audio?.pause();
+}
+
+function clearSleepTimer() {
+  if (sleepTimeout !== null) window.clearTimeout(sleepTimeout);
+  sleepTimeout = null;
+  state.sleepDeadline = 0;
+  globalThis.document?.removeEventListener?.("visibilitychange", expireSleepTimer);
+}
+
+function expireSleepTimer() {
+  if (!state.sleepDeadline || Date.now() < state.sleepDeadline) return false;
+  clearSleepTimer();
+  pausePlaybackInternal();
+  return true;
+}
+
+function scheduleSleepTimeout() {
+  if (!state.sleepDeadline || expireSleepTimer()) return;
+  sleepTimeout = window.setTimeout(scheduleSleepTimeout, state.sleepDeadline - Date.now());
+}
+
+async function setSleepTimer(minutes) {
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_SLEEP_MINUTES) {
+    throw new Error(`请输入 1 至 ${MAX_SLEEP_MINUTES} 的整数分钟数`);
+  }
+  if (state.currentIndex < 0) throw new Error("请先选择歌曲");
+  // Android owns the deadline and reports it with the rest of its playback snapshot.
+  if (native) return native.setSleepTimer(minutes);
+  clearSleepTimer();
+  if (!minutes) return;
+  state.sleepDeadline = Date.now() + minutes * 60_000;
+  globalThis.document?.addEventListener?.("visibilitychange", expireSleepTimer);
+  scheduleSleepTimeout();
 }
 
 function audioErrorMessage(error) {
@@ -657,7 +684,7 @@ async function playAudio(expectedCandidateId = playbackCandidateId) {
 }
 
 function handleEnded() {
-  if (loadedGeneration !== generation || !resolutionAutoplay) return;
+  if (loadedGeneration !== generation || !resolutionAutoplay || expireSleepTimer()) return;
   if (state.repeatMode === "one") {
     if (!audio) return;
     audio.currentTime = 0;
@@ -709,6 +736,7 @@ function ensureAudio() {
   audio.addEventListener("timeupdate", () => {
     if (!audio || loadedGeneration !== generation) return;
     state.positionSeconds = Math.max(0, Number(audio.currentTime) || 0);
+    expireSleepTimer();
   });
   audio.addEventListener("canplay", () => {
     if (!audio || loadedGeneration !== generation) return;
@@ -808,6 +836,7 @@ function resumeCurrent() {
 }
 
 function stopPlayback(stoppedBySystem = false) {
+  clearSleepTimer();
   if (!stoppedBySystem) native?.stop();
   cancelActiveResolution();
   currentResolved = null;
@@ -894,7 +923,7 @@ async function applyResolvedCandidate(resolved, requestedGeneration) {
   player.load();
   applyPendingSeek();
   schedulePrefetch();
-  if (resolutionAutoplay) {
+  if (resolutionAutoplay && !expireSleepTimer()) {
     state.isPlaying = true;
     await playAudio(playbackCandidateId);
   }
@@ -1078,8 +1107,9 @@ if (native) {
 
 export function usePlayerStore() {
   return {
-    navigationItems,
     nativeAndroid,
+    setSleepTimer,
+    get sleepDeadline() { return state.sleepDeadline; },
     playFromList,
     setQueue,
     get queue() { return state.queue; },

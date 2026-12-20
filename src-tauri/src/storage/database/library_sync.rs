@@ -2,8 +2,8 @@ use super::*;
 use crate::sync::{
     Source, SourceConfig,
     model::{
-        Archive, Backup, CORRUPT, Cover, Favorite, Library, MAX_ASSETS, Playlist, Song, decode,
-        encode, hash, is_hex,
+        Archive, Backup, CORRUPT, Cover, Favorite, Library, MAX_ASSETS, Platform, Playlist, Song,
+        decode, encode, hash, is_hex,
     },
 };
 use std::collections::BTreeMap;
@@ -13,8 +13,13 @@ fn invalid(message: impl Into<String>) -> StorageError {
     StorageError::InvalidInput(message.into())
 }
 
-fn export(connection: &Connection) -> DbResult<Archive> {
+fn export(connection: &Connection, platform: Platform) -> DbResult<Archive> {
     let mut library = Library::empty();
+    if settings::sync_enabled(connection)? {
+        library
+            .settings
+            .insert(platform, settings::export_preferences(connection)?);
+    }
     let mut assets = BTreeMap::new();
     let mut statement = connection.prepare("SELECT id, sync_id FROM user_playlists ORDER BY id")?;
     let ids = statement.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
@@ -83,7 +88,13 @@ fn export(connection: &Connection) -> DbResult<Archive> {
             },
         );
     }
-    Ok(Archive { library, assets })
+    let mut archive = Archive {
+        library,
+        assets,
+        scripts: BTreeMap::new(),
+    };
+    source_sync::export(connection, &mut archive)?;
+    Ok(archive)
 }
 
 fn valid_time(time: i64) -> bool {
@@ -92,8 +103,26 @@ fn valid_time(time: i64) -> bool {
 
 impl Library {
     pub fn validate(&self) -> DbResult<()> {
-        if self.schema_version != 1 || !self.playlists.contains_key("liked") {
+        if !matches!(self.schema_version, 1 | 2)
+            || !self.playlists.contains_key("liked")
+            || (self.schema_version == 1
+                && (!self.music_sources.is_empty() || !self.settings.is_empty()))
+        {
             return Err(invalid(CORRUPT));
+        }
+        for prefs in self.settings.values() {
+            prefs.validate()?;
+        }
+        let mut scripts = BTreeSet::new();
+        for source in &self.music_sources {
+            if !scripts.insert(source.digest.as_str())
+                || (source.identity() != source.digest && !scripts.insert(source.identity()))
+                || !valid_time(source.created_at)
+                || !valid_time(source.updated_at)
+            {
+                return Err(invalid(CORRUPT));
+            }
+            source.validate()?;
         }
         for (key, p) in &self.playlists {
             if key == "liked" {
@@ -148,8 +177,24 @@ impl Library {
     }
 }
 
-fn apply(tx: &Transaction<'_>, before: &Archive, after: &Archive) -> DbResult<()> {
+fn apply(
+    tx: &Transaction<'_>,
+    before: &Archive,
+    after: &Archive,
+    platform: Platform,
+) -> DbResult<()> {
     after.library.validate()?;
+    if after.library.schema_version >= 2
+        && before.library.music_sources != after.library.music_sources
+    {
+        source_sync::apply(tx, before, after)?;
+    }
+    if settings::sync_enabled(tx)?
+        && let Some(prefs) = after.library.settings.get(&platform)
+        && before.library.settings.get(&platform) != Some(prefs)
+    {
+        settings::apply_preferences(tx, prefs)?;
+    }
     for key in before
         .library
         .playlists
@@ -226,22 +271,40 @@ fn backup(tx: &Transaction<'_>, archive: &Archive) -> DbResult<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum BaseSnapshot {
+    Current { library: Library, paused: bool },
+    Legacy(Library),
+}
+
+fn read_base(connection: &Connection, id: &str) -> DbResult<Option<(String, Library, bool)>> {
+    let row: Option<(String,Vec<u8>)> = connection.query_row(
+        "SELECT base_revision,base_snapshot FROM sync_sources WHERE id=?1 AND base_revision IS NOT NULL",
+        [id], |r| Ok((r.get(0)?,r.get(1)?)),
+    ).optional()?;
+    row.map(|(revision, bytes)| {
+        let (library, paused) = match decode(&bytes).map_err(invalid)? {
+            BaseSnapshot::Current { library, paused } => (library, paused),
+            BaseSnapshot::Legacy(library) => (library, false),
+        };
+        library.validate()?;
+        Ok((revision, library, paused))
+    })
+    .transpose()
+}
+
 impl Database {
     pub fn sync_archive(&self) -> DbResult<Archive> {
         let conn = self.connection()?;
         let tx = conn.unchecked_transaction()?;
-        let archive = export(&tx)?;
+        let archive = export(&tx, self.platform)?;
         tx.commit()?;
         Ok(archive)
     }
-    pub fn sync_base(&self, id: &str) -> DbResult<Option<(String, Library)>> {
-        let row:Option<(String,Vec<u8>)>=self.connection()?.query_row("SELECT base_revision,base_snapshot FROM sync_sources WHERE id=?1 AND base_revision IS NOT NULL",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        row.map(|(revision, bytes)| {
-            let library: Library = decode(&bytes).map_err(invalid)?;
-            library.validate()?;
-            Ok((revision, library))
-        })
-        .transpose()
+    pub fn sync_base(&self, id: &str) -> DbResult<Option<(String, Library, bool)>> {
+        let connection = self.connection()?;
+        read_base(&connection, id)
     }
     pub fn commit_sync(
         &self,
@@ -250,15 +313,32 @@ impl Database {
         source: &str,
         revision: &str,
     ) -> DbResult<()> {
-        let snapshot = encode(&after.library).map_err(invalid)?;
         let conn = self.connection()?;
         let tx = conn.unchecked_transaction()?;
-        if export(&tx)? != *before {
+        if export(&tx, self.platform)? != *before {
             return Err(invalid("同步期间本地有修改，请重新同步"));
         }
+        let paused = before.library.settings.is_empty();
+        let mut library = after.library.clone();
+        // 关闭期间只推进音乐库和脚本的基准，重新开启时仍能检测两端的设置修改。
+        if paused || library.schema_version == 1 {
+            let prior = read_base(&tx, source)?.map(|(_, saved, _)| saved);
+            if let Some(saved) = prior {
+                library.settings = saved.settings;
+                if library.schema_version == 1 {
+                    library.music_sources = saved.music_sources;
+                }
+            }
+            library.schema_version = 2;
+        }
+        let snapshot = encode(&BaseSnapshot::Current {
+            library,
+            paused: paused || after.library.schema_version == 1,
+        })
+        .map_err(invalid)?;
         if before.library != after.library {
             backup(&tx, before)?;
-            apply(&tx, before, after)?;
+            apply(&tx, before, after, self.platform)?;
         }
         if tx.execute(
             "UPDATE sync_sources SET base_revision=?1,base_snapshot=?2,synced_at=?3 WHERE id=?4",
@@ -297,9 +377,9 @@ impl Database {
             return Err(invalid(CORRUPT));
         }
         let after: Archive = decode(&data).map_err(invalid)?;
-        let before = export(&tx)?;
+        let before = export(&tx, self.platform)?;
         backup(&tx, &before)?;
-        apply(&tx, &before, &after)?;
+        apply(&tx, &before, &after, self.platform)?;
         tx.execute("UPDATE sync_sources SET automatic=0", [])?;
         tx.commit()?;
         Ok(())

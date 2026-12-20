@@ -14,7 +14,9 @@ use tauri::{AppHandle, Manager, State};
 
 pub use models::*;
 pub(crate) use models::{MusicSourceRuntimeConfig, MusicSourceRuntimeRef};
-pub(crate) use music_source::{is_private_host, is_private_ip, validate_remote_url};
+pub(crate) use music_source::{
+    DownloadResolver, MAX_SCRIPT_BYTES, is_private_host, validate_remote_url,
+};
 
 pub struct AppStorage {
     database: Database,
@@ -48,14 +50,16 @@ impl AppStorage {
 
     pub(crate) fn enabled_music_source_refs(
         &self,
+        platform: &str,
     ) -> Result<Vec<MusicSourceRuntimeRef>, StorageError> {
-        self.database.list_enabled_music_source_refs()
+        self.database.list_enabled_music_source_refs(platform)
     }
     pub(crate) fn music_source_runtime_config(
         &self,
-        id: i64,
+        source: &MusicSourceRuntimeRef,
+        platform: &str,
     ) -> Result<MusicSourceRuntimeConfig, StorageError> {
-        self.database.music_source_runtime_config(id)
+        self.database.music_source_runtime_config(source, platform)
     }
 }
 
@@ -263,6 +267,45 @@ pub mod command {
             .database()
             .update_music_source(request.id, metadata)
             .map_err(error)
+    }
+
+    #[tauri::command]
+    pub fn set_music_source_options(
+        request: SetMusicSourceOptionsRequest,
+        storage: State<'_, AppStorage>,
+    ) -> Result<MusicSource, String> {
+        storage
+            .database()
+            .set_music_source_options(request)
+            .map_err(error)
+    }
+
+    #[tauri::command]
+    pub async fn refresh_music_source(
+        request: RefreshMusicSourceRequest,
+        app: AppHandle,
+    ) -> Result<MusicSourceRefresh, String> {
+        let target = app
+            .state::<AppStorage>()
+            .database()
+            .refresh_target(request.id, request.automatic)
+            .map_err(error)?;
+        let prepared = match (&target.source_url, request.file) {
+            (Some(url), None) => prepare_url_import(url.clone()).await,
+            (None, Some(file)) if !request.automatic => {
+                prepare_local_import(file.content, file.file_name)
+            }
+            _ => return Err("请选择与音乐源导入方式匹配的更新方式".into()),
+        }
+        .map_err(error)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<AppStorage>()
+                .database()
+                .apply_source_refresh(target, prepared, request.automatic)
+                .map_err(error)
+        })
+        .await
+        .map_err(|_| "音乐源更新任务中断".to_string())?
     }
 
     #[tauri::command]

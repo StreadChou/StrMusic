@@ -14,6 +14,7 @@ import { showMobileToast } from "../useMobileToast";
 import MobileCover from "./MobileCover.vue";
 import MobileIcon from "./MobileIcon.vue";
 import MobileSheet from "./MobileSheet.vue";
+import SleepTimerButton from "../../shared/SleepTimerButton.vue";
 
 const props = defineProps({
   player: { type: Object, required: true },
@@ -133,7 +134,7 @@ function scrollToActiveLine(instant = false) {
   });
 }
 
-function scrollPreviewToActive() {
+function scrollPreviewToActive(instant = false) {
   const container = previewLyricScroll.value;
   if (!container) return;
   const element = container.querySelectorAll(".now-playing-lyric-preview-line")[
@@ -148,7 +149,7 @@ function scrollPreviewToActive() {
     - (container.clientHeight - elementRect.height) / 2;
   container.scrollTo({
     top: Math.max(0, top),
-    behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    behavior: instant || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
       ? "auto"
       : "smooth",
   });
@@ -255,6 +256,18 @@ watch(mode, async (nextMode) => {
   await nextTick();
   scrollToActiveLine(true);
 });
+
+// A rotation can move the active line even when playback is paused.
+watch([lyricScroll, previewLyricScroll], ([lyrics, preview], _, onCleanup) => {
+  const container = lyrics || preview;
+  if (!container) return;
+  const observer = new ResizeObserver(() => {
+    if (lyrics) scrollToActiveLine(true);
+    else scrollPreviewToActive(true);
+  });
+  observer.observe(container);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
 
 watch(() => track.value?.title, () => {
   if (!track.value) emit("close");
@@ -383,11 +396,14 @@ onBeforeUnmount(() => {
 
     <footer class="now-playing-bottom">
       <div class="now-playing-quick-actions">
-        <button type="button" class="now-playing-quick-button" aria-label="打开播放队列" @click="queueOpen = true">
-          <MobileIcon name="queue" />
-          <span class="now-playing-quick-count">{{ player.queueLength }}</span>
-        </button>
-        <div class="now-playing-quick-actions-end">
+        <div class="now-playing-quick-group">
+          <button type="button" class="now-playing-quick-button" aria-label="打开播放队列" @click="queueOpen = true">
+            <MobileIcon name="queue" />
+            <span class="now-playing-quick-count">{{ player.queueLength }}</span>
+          </button>
+          <SleepTimerButton mobile />
+        </div>
+        <div class="now-playing-quick-group">
           <button
             type="button"
             class="now-playing-quick-button"
@@ -426,7 +442,7 @@ onBeforeUnmount(() => {
         @pointerdown="beginSeek"
         @pointermove="moveSeek"
         @pointerup="endSeek"
-        @pointercancel="endSeek"
+        @pointercancel="seeking = false"
         @keydown="seekWithKeyboard"
       >
         <span class="now-playing-progress-track"><i></i></span>
@@ -572,7 +588,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: calc(env(safe-area-inset-top, 0px) + 8px) 18px 0;
+  padding: calc(var(--m-safe-top) + 8px) 18px 0;
 }
 
 .now-playing-icon-button {
@@ -1018,7 +1034,7 @@ onBeforeUnmount(() => {
   position: relative;
   z-index: 1;
   flex: 0 0 auto;
-  padding: 4px 22px calc(18px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 22px calc(18px + var(--m-safe-bottom));
 }
 
 .now-playing-quick-actions {
@@ -1029,7 +1045,7 @@ onBeforeUnmount(() => {
   margin-bottom: 2px;
 }
 
-.now-playing-quick-actions-end {
+.now-playing-quick-group {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1038,8 +1054,8 @@ onBeforeUnmount(() => {
 .now-playing-quick-button {
   position: relative;
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   place-items: center;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, .08);
@@ -1410,6 +1426,97 @@ onBeforeUnmount(() => {
     height: 58px;
   }
 
+}
+
+@media (orientation: landscape) {
+  .mobile-now-playing {
+    display: grid;
+    grid-template-columns: minmax(0, 9fr) minmax(246px, 11fr);
+    grid-template-rows: auto auto minmax(32px, 1fr) auto auto;
+    column-gap: clamp(12px, 4vw, 44px);
+    padding: 0 calc(20px + var(--m-safe-right)) calc(10px + var(--m-safe-bottom)) calc(20px + var(--m-safe-left));
+    overflow-y: auto;
+  }
+
+  .now-playing-head {
+    grid-column: 1 / -1;
+    padding: calc(6px + var(--m-safe-top)) 0 4px;
+  }
+  .now-playing-resolution { font-size: 11px; }
+
+  .now-playing-main,
+  .now-playing-cover-view,
+  .now-playing-lyrics-view { display: contents; }
+
+  .now-playing-art-stage,
+  .now-playing-lyric-scroll,
+  .now-playing-lyric-state {
+    position: relative;
+    grid-column: 1;
+    grid-row: 2 / -1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .now-playing-art-stage {
+    width: min(87%, calc(100dvh - 64px - var(--m-safe-top) - var(--m-safe-bottom)), 380px);
+    justify-self: center;
+  }
+  .now-playing-art { border-radius: 18px; }
+  .now-playing-lyric-scroll { padding-inline: 8px; }
+  .now-playing-lyric-line > span { font-size: 16px; }
+  .now-playing-lyric-line.is-active > span { font-size: 19px; }
+  .now-playing-lyric-state { overflow-y: auto; }
+
+  .now-playing-meta,
+  .now-playing-lyrics-head,
+  .now-playing-lyric-preview,
+  .now-playing-error,
+  .now-playing-bottom {
+    position: relative;
+    grid-column: 2;
+    min-width: 0;
+  }
+  .now-playing-meta { grid-row: 2; }
+  .now-playing-title-copy h1 {
+    -webkit-line-clamp: 1;
+    font-size: clamp(20px, 6dvh, 30px);
+  }
+  .now-playing-title-copy p { margin-top: 5px; font-size: 13px; }
+  .now-playing-lyrics-head {
+    grid-row: 2 / 4;
+    padding: 0;
+    align-self: center;
+    border-bottom: 0;
+  }
+  .now-playing-lyrics-head strong { font-size: 18px; }
+  .now-playing-lyrics-head span { font-size: 12px; }
+  .now-playing-lyric-preview {
+    grid-row: 3;
+    min-height: 0;
+    align-self: stretch;
+    text-align: left;
+    padding: 0 2px;
+  }
+  .now-playing-lyric-preview-line { font-size: 13px; }
+  .now-playing-lyric-preview-line.is-active { font-size: 16px; }
+  .now-playing-lyric-preview-placeholder { justify-items: start; font-size: 12px; }
+  .now-playing-error { grid-row: 4; margin: 0; padding: 4px 8px; font-size: 11px; }
+  .now-playing-bottom { grid-row: 5; padding: 4px 0 0; }
+  .now-playing-controls { grid-template-columns: 1fr 1fr 60px 1fr 1fr; gap: 2px; }
+  .now-playing-mode-switch, .now-playing-progress-time, .now-playing-progress-duration { font-size: 11px; }
+  .now-playing-quick-count { font-size: 9px; }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .now-playing-queue { max-height: none; overflow: visible; }
+}
+
+@media (orientation: landscape) and (max-height: 359px) {
+  .mobile-now-playing { padding-bottom: calc(4px + var(--m-safe-bottom)); }
+  .now-playing-head { padding-block: calc(2px + var(--m-safe-top)) 2px; }
+  .now-playing-title-copy p { margin-top: 2px; font-size: 12px; }
+  .now-playing-play { width: 48px; height: 48px; }
+  .now-playing-controls { margin-top: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 function requireTauri() {
-  if (!isTauri()) throw new Error("本地用户数据只能在桌面应用中使用");
+  if (!isTauri()) throw new Error("请在 StrMusic 应用中管理本地音乐库");
 }
 
 export async function saveFavoritePlaylist(request) {

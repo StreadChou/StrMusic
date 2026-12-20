@@ -3,25 +3,29 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useMusicSources } from "../../../logic/musicSourceStore";
 import { platformDefinitions } from "../../../logic/platformRegistry";
 import { DEFAULT_MEDIA_DEVICE_ID } from "../../../logic/settingsService";
+import { settingsSections } from "../../../logic/routes";
 import { sync } from "../../../logic/syncStore";
 import { loadAppVersion, update } from "../../../logic/updateStore";
 import AppUpdatePanel from "../../shared/AppUpdatePanel.vue";
 import LibrarySyncPanel from "../../shared/LibrarySyncPanel.vue";
 import AudioPreferences from "../../shared/settings/AudioPreferences.vue";
 import LyricPreferences from "../../shared/settings/LyricPreferences.vue";
+import LocalPreferences from "../../shared/settings/LocalPreferences.vue";
 import PlatformNames from "../../shared/settings/PlatformNames.vue";
 import QualityOrder from "../../shared/settings/QualityOrder.vue";
 import SettingsIcon from "../../shared/settings/SettingsIcon.vue";
 import { languages, qualities, usePreferences } from "../../shared/settings/preferences";
 import "../../shared/settings/preferences.css";
 import MobileIcon from "../components/MobileIcon.vue";
+import MobileMusicSourcesPanel from "../components/MobileMusicSourcesPanel.vue";
 
 const props = defineProps({ section: { type: String, default: "" } });
-const emit = defineEmits(["back", "open-sources", "open-section"]);
+const emit = defineEmits(["back", "open-section"]);
 const { settings, disabled, failure, save } = usePreferences();
 const { sources, loadMusicSources } = useMusicSources();
 const scroll = ref(null);
 const syncPanel = ref(null);
+const sourcesPanel = ref(null);
 const heading = ref(null);
 let menuScroll = 0;
 const quality = computed(() => qualities[settings.playback.qualityPriority[0]]);
@@ -31,10 +35,7 @@ const groups = [
   { title: "音乐库", items: ["sources", "platforms", "sync"] },
   { title: "通用", items: ["language", "update"] },
 ];
-const titles = {
-  quality: "音质优先级", playback: "播放与音频", lyrics: "歌词显示", sources: "自定义音乐源",
-  platforms: "平台显示名称", sync: "数据同步", language: "界面语言", update: "应用更新",
-};
+const titles = Object.fromEntries(settingsSections.map(item => [item.id, item.label]));
 const syncState = computed(() => {
   if (sync.review) return "待确认";
   if (sync.busy) return "处理中…";
@@ -51,7 +52,7 @@ const summaries = computed(() => {
   return {
     playback: settings.playback.mediaDeviceId === DEFAULT_MEDIA_DEVICE_ID ? "系统默认输出" : "指定设备",
     lyrics: lyricModes.join(" · ") || "原文",
-    sources: enabled ? `已启用 ${enabled} 个` : "未启用",
+    sources: enabled ? `已启用 ${enabled} 个` : sources.value.length ? "未启用" : "未添加",
     platforms: custom ? "已修改" : "默认",
     sync: syncState.value,
     language: languages.find(item => item.value === settings.locale)?.label,
@@ -59,15 +60,10 @@ const summaries = computed(() => {
   };
 });
 
-function open(id) {
-  if (id === "sources") emit("open-sources");
-  else emit("open-section", id);
+function backWithinSection() {
+  return sourcesPanel.value?.goBack() ?? syncPanel.value?.goBack() ?? false;
 }
-
-function backWithinSync() {
-  return syncPanel.value?.goBack() ?? false;
-}
-defineExpose({ backWithinSync });
+defineExpose({ backWithinSection });
 
 watch(() => props.section, async (section, previous) => {
   if (!previous) menuScroll = scroll.value.scrollTop;
@@ -87,14 +83,14 @@ onMounted(() => {
   <main ref="scroll" class="mobile-page-scroll preferences is-mobile" data-rapid-taps aria-label="系统设置">
     <div class="mobile-page-body">
       <header class="m-topbar pref-header">
-        <button type="button" class="back" aria-label="返回" @click="backWithinSync() || emit('back')"><MobileIcon name="back" /></button>
+        <button type="button" class="back" aria-label="返回" @click="backWithinSection() || emit('back')"><MobileIcon name="back" /></button>
         <h1 ref="heading" tabindex="-1">{{ syncPanel?.stepTitle || titles[section] || '系统设置' }}</h1>
         <span v-if="settings.saving" class="pref-note" role="status">正在保存…</span>
       </header>
       <div :key="section" class="pref-body">
         <p v-if="failure" class="pref-error" role="alert">{{ failure }}</p>
         <div v-if="!section" class="pref-stack menu">
-          <button class="quality" data-item="quality" type="button" @click="open('quality')">
+          <button class="quality" data-item="quality" type="button" @click="emit('open-section', 'quality')">
             <span class="quality-copy">
               <span>音质优先级</span>
               <strong>{{ quality.label }}</strong>
@@ -108,7 +104,7 @@ onMounted(() => {
           <section v-for="group in groups" :key="group.title">
             <h2 class="pref-heading">{{ group.title }}</h2>
             <div class="pref-group">
-              <button v-for="id in group.items" :key="id" :data-item="id" type="button" class="pref-row menu-item" @click="open(id)">
+              <button v-for="id in group.items" :key="id" :data-item="id" type="button" class="pref-row menu-item" @click="emit('open-section', id)">
                 <span class="glyph"><SettingsIcon :name="id" /></span>
                 <span class="pref-name">{{ titles[id] }}</span>
                 <span class="summary" :class="{ attention: (id === 'sync' && (sync.review || sync.error)) || (id === 'update' && update.release?.available) }">{{ summaries[id] }}</span>
@@ -116,10 +112,12 @@ onMounted(() => {
               </button>
             </div>
           </section>
+          <LocalPreferences />
         </div>
         <QualityOrder v-else-if="section === 'quality'" compact />
         <AudioPreferences v-else-if="section === 'playback'" />
         <LyricPreferences v-else-if="section === 'lyrics'" compact />
+        <MobileMusicSourcesPanel v-else-if="section === 'sources'" ref="sourcesPanel" />
         <PlatformNames v-else-if="section === 'platforms'" />
         <LibrarySyncPanel v-else-if="section === 'sync'" ref="syncPanel" compact @step="scroll.scrollTop = 0" />
         <AppUpdatePanel v-else-if="section === 'update'" compact />
@@ -129,7 +127,7 @@ onMounted(() => {
             {{ item.label }}<SettingsIcon v-if="settings.locale === item.value" name="check" />
           </button>
         </div>
-        <p v-if="!settings.desktopAvailable && section !== 'sync' && section !== 'update'" class="pref-note preview-note">浏览器预览模式，请在应用中修改设置</p>
+        <p v-if="!settings.desktopAvailable && !['sources', 'sync', 'update'].includes(section)" class="pref-note preview-note">浏览器预览模式，请在应用中修改设置</p>
       </div>
     </div>
   </main>

@@ -30,6 +30,7 @@ const playbackQualityValues = new Set(PLAYBACK_QUALITY_VALUES);
 const MAX_MEDIA_DEVICE_ID_CHARS = 256;
 const systemWindowControlStyle = detectSystemWindowControlStyle();
 const state = reactive({
+  syncSettings: DEFAULT_APP_SETTINGS.syncSettings,
   locale: DEFAULT_APP_SETTINGS.locale,
   platformNames: { ...defaultPlatformNames },
   windowControlStyle: null,
@@ -114,6 +115,7 @@ function normalizePlaybackSettings(settings) {
 }
 
 function applySettings(settings) {
+  state.syncSettings = settings?.syncSettings !== false;
   const locale = supportedLocales.has(settings?.locale)
     ? settings.locale
     : DEFAULT_APP_SETTINGS.locale;
@@ -154,6 +156,24 @@ export function initializeSettings() {
   return loadPromise;
 }
 
+export async function refreshSyncedSettings() {
+  applySettings(await loadAppSettings());
+}
+
+async function setSyncSettings(enabled) {
+  if (!desktopAvailable || state.saving || enabled === state.syncSettings) return;
+  state.saving = true;
+  state.error = "";
+  try {
+    applySettings(await persistAppSettings({ syncSettings: Boolean(enabled) }));
+  } catch (cause) {
+    state.error = errorMessage(cause, "设置同步开关保存失败");
+    throw cause;
+  } finally {
+    state.saving = false;
+  }
+}
+
 async function setLocale(locale) {
   if (!supportedLocales.has(locale)) {
     throw new Error(`不支持的语言设置「${locale}」`);
@@ -164,6 +184,7 @@ async function setLocale(locale) {
   }
 
   const previousSettings = {
+    syncSettings: state.syncSettings,
     locale: state.locale,
     platformNames: state.platformNames,
     windowControlStyle: state.windowControlStyle,
@@ -364,6 +385,7 @@ export function useSettingsStore() {
   return {
     desktopAvailable,
     initializeSettings,
+    setSyncSettings,
     setLocale,
     platformDisplayName,
     setWindowControlStyle,
@@ -374,6 +396,7 @@ export function useSettingsStore() {
     setMediaDeviceId,
     setPlatformName,
     resetPlatformNames,
+    get syncSettings() { return state.syncSettings; },
     get locale() { return state.locale; },
     get platformNames() { return state.platformNames; },
     get windowControlStyle() { return effectiveWindowControlStyle(); },

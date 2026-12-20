@@ -18,11 +18,14 @@ const MAX_PLAYLIST_TRACKS: usize = 5000;
 const MAX_CUSTOM_COVER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TRACK_JSON_BYTES: usize = 16 * 1024;
 mod library_sync;
+mod source_sync;
+mod source_update;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 pub struct Database {
     connection: Mutex<Connection>,
+    platform: crate::sync::model::Platform,
 }
 
 impl Database {
@@ -35,7 +38,49 @@ impl Database {
         ensure_liked_playlist(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            platform: crate::sync::model::Platform::CURRENT,
         })
+    }
+
+    pub fn platform(&self) -> crate::sync::model::Platform {
+        self.platform
+    }
+
+    #[cfg(test)]
+    pub fn with_platform(mut self, platform: crate::sync::model::Platform) -> Self {
+        self.platform = platform;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn import_test_script(&self, name: &str) -> MusicSource {
+        let script = format!("/* @name {name} */\n// {name}");
+        let source =
+            super::music_source::prepare_local_import(script, format!("{name}.js")).unwrap();
+        self.insert_music_source(source).unwrap()
+    }
+
+    #[cfg(test)]
+    pub fn update_test_script(&self, source: MusicSource, version: &str) -> MusicSource {
+        let script =
+            format!("/*!\n * @version {version}\n */\nglobalThis.lx.send('inited', {{}});");
+        let file = super::music_source::prepare_local_import(script, "source.js".into()).unwrap();
+        self.apply_source_refresh(source, file, false)
+            .unwrap()
+            .source
+    }
+
+    #[cfg(test)]
+    pub fn import_test_url_source(&self) -> MusicSource {
+        let mut source = super::music_source::prepare_local_import(
+            "/*!\n * @name URL source\n */\nglobalThis.lx.send('inited', {});".into(),
+            "example.js".into(),
+        )
+        .unwrap();
+        source.origin = MusicSourceOrigin::Url;
+        source.file_name = None;
+        source.source_url = Some("https://example.org/script.js".into());
+        self.insert_music_source(source).unwrap()
     }
 
     pub fn save_favorite(
@@ -292,12 +337,14 @@ impl Database {
 
     pub(crate) fn list_enabled_music_source_refs(
         &self,
+        platform: &str,
     ) -> Result<Vec<MusicSourceRuntimeRef>, StorageError> {
         let connection = self.connection()?;
         let mut statement = connection.prepare(
-            "SELECT id, name, updated_at FROM music_sources WHERE enabled = 1 ORDER BY sort_order ASC, id ASC",
+            "SELECT id, name, updated_at FROM music_sources WHERE enabled = 1
+             AND ?1 IN (SELECT value FROM json_each(allowed_platforms)) ORDER BY sort_order ASC, id ASC",
         )?;
-        let rows = statement.query_map([], |row| {
+        let rows = statement.query_map([platform], |row| {
             Ok(MusicSourceRuntimeRef {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -310,13 +357,15 @@ impl Database {
 
     pub(crate) fn music_source_runtime_config(
         &self,
-        id: i64,
+        source: &MusicSourceRuntimeRef,
+        platform: &str,
     ) -> Result<MusicSourceRuntimeConfig, StorageError> {
         let connection = self.connection()?;
         connection
             .query_row(
-                "SELECT id, name, description, author, version, homepage, updated_at, script FROM music_sources WHERE id = ?1 AND enabled = 1",
-                [id],
+                "SELECT id, name, description, author, version, homepage, updated_at, script FROM music_sources
+                 WHERE id = ?1 AND enabled = 1 AND updated_at = ?2 AND ?3 IN (SELECT value FROM json_each(allowed_platforms))",
+                params![source.id, source.updated_at, platform],
                 |row| {
                     Ok(MusicSourceRuntimeConfig {
                         id: row.get(0)?,
@@ -343,8 +392,11 @@ impl Database {
         let connection = self.connection()?;
         let duplicate: Option<String> = connection
             .query_row(
-                "SELECT name FROM music_sources WHERE script = ?1 LIMIT 1",
-                [&source.script],
+                "SELECT name FROM music_sources WHERE script = ?1 OR initial_digest = ?2 LIMIT 1",
+                params![
+                    source.script,
+                    crate::sync::model::hash(source.script.as_bytes())
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -388,7 +440,7 @@ impl Database {
         let connection = self.connection()?;
         ensure_music_source_exists(&connection, id)?;
         connection.execute(
-            "UPDATE music_sources SET name = ?1, description = ?2, author = ?3, version = ?4, homepage = ?5, updated_at = ?6 WHERE id = ?7",
+            "UPDATE music_sources SET name = ?1, description = ?2, author = ?3, version = ?4, homepage = ?5, updated_at = max(updated_at + 1, ?6) WHERE id = ?7",
             params![
                 metadata.name,
                 metadata.description,
@@ -410,7 +462,7 @@ impl Database {
         let connection = self.connection()?;
         ensure_music_source_exists(&connection, id)?;
         connection.execute(
-            "UPDATE music_sources SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+            "UPDATE music_sources SET enabled = ?1, updated_at = max(updated_at + 1, ?2) WHERE id = ?3",
             params![if enabled { 1_i64 } else { 0 }, unix_now(), id],
         )?;
         music_source_by_id(&connection, id)
@@ -474,8 +526,11 @@ fn migrate(connection: &Connection) -> Result<(), StorageError> {
     }
     // 旧开发版曾有多条迁移记录，先合并为 v1，再升级现有数据。
     let transaction = connection.unchecked_transaction()?;
-    transaction.execute_batch(include_str!("migrations/0001_initial.sql"))?;
-    transaction.execute_batch(include_str!("migrations/0002_library_sync.sql"))?;
+    if applied_versions != [2] {
+        transaction.execute_batch(include_str!("migrations/0001_initial.sql"))?;
+        transaction.execute_batch(include_str!("migrations/0002_library_sync.sql"))?;
+    }
+    transaction.execute_batch(include_str!("migrations/0003_music_source_options.sql"))?;
     transaction.execute("DELETE FROM schema_migrations", [])?;
     transaction.execute(
         "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
@@ -846,7 +901,7 @@ fn favorite_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FavoritePlayli
     })
 }
 
-const MUSIC_SOURCE_COLUMNS: &str = "id, name, description, author, version, homepage, origin, source_url, file_name, script_bytes, enabled, sort_order, created_at, updated_at";
+const MUSIC_SOURCE_COLUMNS: &str = "id, name, description, author, version, homepage, origin, source_url, file_name, script_bytes, enabled, sort_order, created_at, updated_at, allowed_platforms, auto_update";
 
 fn list_music_sources_with_connection(
     connection: &Connection,
@@ -925,6 +980,14 @@ fn music_source_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MusicSourc
         sort_order: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        allowed_platforms: serde_json::from_str(&row.get::<_, String>(14)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                14,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        auto_update: row.get(15)?,
     })
 }
 
@@ -1012,6 +1075,7 @@ mod tests {
 
         let updated = database
             .update_app_settings(UpdateAppSettingsRequest {
+                sync_settings: None,
                 locale: Some("en-US".to_owned()),
                 platform_names: None,
                 window_control_style: None,
@@ -1028,6 +1092,7 @@ mod tests {
 
         let updated = database
             .update_app_settings(UpdateAppSettingsRequest {
+                sync_settings: None,
                 locale: None,
                 platform_names: None,
                 window_control_style: Some(WindowControlStyle::Macos),
@@ -1051,6 +1116,7 @@ mod tests {
         };
         let updated = database
             .update_app_settings(UpdateAppSettingsRequest {
+                sync_settings: None,
                 locale: None,
                 platform_names: None,
                 window_control_style: None,
@@ -1074,6 +1140,7 @@ mod tests {
         };
         let updated = database
             .update_app_settings(UpdateAppSettingsRequest {
+                sync_settings: None,
                 locale: None,
                 platform_names: None,
                 window_control_style: None,
@@ -1086,6 +1153,7 @@ mod tests {
         assert!(
             database
                 .update_app_settings(UpdateAppSettingsRequest {
+                    sync_settings: None,
                     locale: Some("fr-FR".to_owned()),
                     platform_names: None,
                     window_control_style: None,
@@ -1107,6 +1175,7 @@ mod tests {
         platform_names.insert("mg".to_owned(), "小沽精选".to_owned());
         database
             .update_app_settings(UpdateAppSettingsRequest {
+                sync_settings: None,
                 locale: None,
                 platform_names: Some(platform_names),
                 window_control_style: None,
@@ -1132,6 +1201,7 @@ mod tests {
         assert!(
             database
                 .update_app_settings(UpdateAppSettingsRequest {
+                    sync_settings: None,
                     locale: None,
                     platform_names: Some(std::collections::BTreeMap::from([(
                         "kw".to_owned(),
@@ -1146,6 +1216,7 @@ mod tests {
         assert!(
             database
                 .update_app_settings(UpdateAppSettingsRequest {
+                    sync_settings: None,
                     locale: None,
                     platform_names: Some(std::collections::BTreeMap::from([(
                         "unknown".to_owned(),
@@ -1169,6 +1240,7 @@ mod tests {
         assert!(
             database
                 .update_app_settings(UpdateAppSettingsRequest {
+                    sync_settings: None,
                     locale: None,
                     platform_names: None,
                     window_control_style: None,

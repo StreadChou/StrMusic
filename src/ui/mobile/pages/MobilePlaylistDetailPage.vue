@@ -84,7 +84,7 @@ const title = computed(
 );
 const sourceLabel = computed(() => platformDisplayName(
   playlist.value?.source,
-  playlist.value?.source_name || "在线音乐",
+  "在线音乐",
 ));
 const songCount = computed(
   () => Number(playlist.value?.song_count ?? playlist.value?.songCount)
@@ -129,7 +129,7 @@ const subheaderTitle = computed(() => {
 });
 const playbackSource = computed(() => isRemote.value ? playlist.value.source : "");
 const canLoadMore = computed(
-  () => isRemote.value && Boolean(nextPage.value) && !loading.value,
+  () => isRemote.value && Boolean(nextPage.value) && !loading.value && !listError.value,
 );
 const showLimitedTracks = computed(
   () => isRemote.value
@@ -460,7 +460,7 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
           </div>
           <div v-else-if="listError && !tracks.length" class="m-state">
             <span class="m-state-mark"><MobileIcon name="music" /></span>
-            <strong>曲目暂时没有送达</strong>
+            <strong>曲目加载失败</strong>
             <p>{{ listError }}</p>
             <button type="button" class="m-secondary-button" @click="load">重新加载</button>
           </div>
@@ -580,10 +580,11 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
 
 .playlist-detail-hero {
   position: relative;
-  display: flex;
-  align-items: stretch;
-  gap: 16px;
-  padding: 22px 20px 20px;
+  display: grid;
+  grid-template-columns: clamp(98px, 30vw, 136px) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 16px;
+  padding: 20px 20px 0;
 }
 
 .playlist-detail-hero-glow {
@@ -599,11 +600,8 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
 }
 
 .playlist-detail-cover {
-  width: 122px;
-  height: auto;
-  flex: 0 0 122px;
-  align-self: stretch;
-  min-height: 122px;
+  width: 100%;
+  aspect-ratio: 1;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, .12);
   border-radius: 23px;
@@ -618,12 +616,7 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
   border-radius: inherit;
 }
 
-.playlist-detail-info {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-  gap: 16px;
-}
+.playlist-detail-info { display: contents; }
 
 .playlist-detail-copy {
   display: grid;
@@ -638,10 +631,10 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   color: #f8f4ef;
-  font-size: 26px;
+  font-size: clamp(20px, 5.5vw, 26px);
   font-weight: 680;
   letter-spacing: -.05em;
-  line-height: 1.07;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
@@ -652,20 +645,21 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   color: #8b8892;
-  font-size: 8px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
 .playlist-detail-copy small {
   overflow: hidden;
-  color: #6c6d78;
-  font-size: 8px;
+  color: var(--m-muted);
+  font-size: 12px;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .playlist-detail-actions {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -673,10 +667,11 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
 }
 
 .playlist-detail-actions > .playlist-detail-play {
-  min-height: 41px;
-  min-width: 0;
+  min-height: 42px;
+  min-width: 96px;
+  white-space: nowrap;
   flex: 1;
-  padding: 0 12px;
+  padding: 0 8px;
 }
 
 .playlist-detail-play .mobile-icon {
@@ -687,19 +682,18 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
 
 .playlist-detail-icon-action {
   display: inline-flex;
-  min-width: 54px;
-  min-height: 41px;
-  flex-direction: column;
+  min-width: 68px;
+  min-height: 42px;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 2px 10px;
   border: 1px solid rgba(255, 255, 255, .09);
   border-radius: 14px;
   background: rgba(255, 255, 255, .035);
-  color: #80818d;
+  color: var(--m-text);
   font: inherit;
-  font-size: 7px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -791,7 +785,7 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
 .playlist-detail-limited {
   margin: 17px 0 0;
   color: #5d5e69;
-  font-size: 8px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -827,7 +821,7 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
 .playlist-detail-delete p {
   margin: 3px 0 0;
   color: #6f707b;
-  font-size: 8px;
+  font-size: 12px;
 }
 
 .playlist-detail-delete-button {
@@ -840,5 +834,17 @@ onBeforeUnmount(() => player.clearPlaybackPrediction());
   font: inherit;
   font-size: 11px;
   font-weight: 650;
+}
+
+@media (orientation: landscape) and (min-width: 500px) {
+  .playlist-detail-hero {
+    grid-template-columns: clamp(98px, 30dvh, 136px) minmax(0, 1fr);
+    padding-top: 8px;
+  }
+  .playlist-detail-info { display: grid; min-width: 0; gap: 10px; }
+  .playlist-detail-copy h1 { font-size: 21px; -webkit-line-clamp: 1; }
+  .playlist-detail-copy p { -webkit-line-clamp: 1; }
+  .playlist-detail-actions > .playlist-detail-play { flex: 0 1 140px; }
+  .playlist-detail-tracks { margin-top: 14px; }
 }
 </style>

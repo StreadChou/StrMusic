@@ -14,7 +14,7 @@ export function usePlaylistTracks(source, id) {
     loading.value = true;
     error.value = "";
     try {
-      if (!isTauri()) throw new Error("请在桌面应用中查看歌单曲目");
+      if (!isTauri()) throw new Error("请在 StrMusic 应用中查看歌单曲目");
       const result = await invoke("load_playlist_tracks", { source, id, page: nextPage.value });
       if (!active) return;
       tracks.value = tracks.value.concat(result.tracks);

@@ -4,7 +4,7 @@ use super::{
     model::*,
     remote::{Files, PREFIX, Remote},
 };
-use crate::storage::{Database, validate_custom_cover};
+use crate::storage::{Database, MAX_SCRIPT_BYTES, validate_custom_cover};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -52,6 +52,10 @@ pub enum Outcome {
     Unchanged,
     Done {
         changed: bool,
+        #[serde(rename = "sourcesChanged")]
+        sources_changed: bool,
+        #[serde(rename = "settingsChanged")]
+        settings_changed: bool,
         pending: bool,
         summary: Summary,
     },
@@ -62,6 +66,7 @@ pub enum Outcome {
         remote: Box<Revision>,
         conflicts: Vec<Conflict>,
         mergeable: bool,
+        scripts: Vec<String>,
     },
     History {
         revisions: Vec<Revision>,
@@ -238,9 +243,35 @@ async fn sync_assets(
         }
         assets.insert(digest.clone(), data);
     }
+    let mut scripts = BTreeMap::new();
+    let mut script_bytes = 0;
+    for item in &target.music_sources {
+        let name = format!("{PREFIX}{}.script", item.digest);
+        let script = if let Some(script) = local.scripts.get(&item.digest) {
+            item.validate_script(script).map_err(|e| e.to_string())?;
+            if !files.contains_key(&name) {
+                publish(remote, &name, script.as_bytes().to_vec()).await?;
+            }
+            script.clone()
+        } else {
+            let key = files
+                .get(&name)
+                .ok_or("云端缺少音乐源脚本，请在原设备重新同步")?;
+            let script = String::from_utf8(remote.read(key, MAX_SCRIPT_BYTES).await?)
+                .map_err(|_| CORRUPT)?;
+            item.validate_script(&script).map_err(|e| e.to_string())?;
+            script
+        };
+        script_bytes += script.len();
+        if script_bytes > MAX_ASSETS {
+            return Err("音乐源脚本合计超过 64 MiB".into());
+        }
+        scripts.insert(item.digest.clone(), script);
+    }
     Ok(Archive {
         library: target,
         assets,
+        scripts,
     })
 }
 
@@ -250,22 +281,15 @@ fn decide(
     local: &Library,
     cloud: &Library,
     force_review: bool,
-) -> (Library, Vec<Conflict>, Option<&'static str>) {
+    merge: &mut Merge<'_>,
+) -> (Library, Option<&'static str>) {
     let empty = Library::empty();
-    let answers = run
-        .decision
-        .as_ref()
-        .map_or(&[][..], |d| d.answers.as_slice());
-    let mut merge = Merge {
-        answers,
-        ..Default::default()
-    };
     let merged = merge.library(base.unwrap_or(&empty), local, cloud);
     let reason = if run.restore.is_some() {
-        Some("恢复此版本会替换本地音乐库，并发布为新的云端版本")
+        Some("恢复此版本会替换本机对应的数据，并发布为新的云端版本")
     } else if force_review {
         Some("本机与云端的版本已分叉，请选择同步方式")
-    } else if base.is_none() && local != &empty && cloud != &empty && local != cloud {
+    } else if base.is_none() && local.has_content() && cloud.has_content() && local != cloud {
         Some("首次连接时两端均有数据，请确认合并方式")
     } else if !merge.conflicts.is_empty() {
         Some("两端修改了相同内容，请处理冲突")
@@ -274,7 +298,7 @@ fn decide(
     } else {
         None
     };
-    (merged, merge.conflicts, reason)
+    (merged, reason)
 }
 
 pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) -> Result<Outcome> {
@@ -308,17 +332,27 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
     let before = db.sync_archive().map_err(|e| e.to_string())?;
     before.library.validate().map_err(|e| e.to_string())?;
     let local = &before.library;
-    let saved = db.sync_base(&source.id).map_err(|e| e.to_string())?;
-    let base_id = saved.as_ref().map(|(id, _)| id);
+    let platform = db.platform();
+    let enabled = local.settings.contains_key(&platform);
+    let mut saved = db.sync_base(&source.id).map_err(|e| e.to_string())?;
+    if let Some((_, base, _)) = &mut saved {
+        base.project(platform, enabled);
+    }
+    let base_id = saved.as_ref().map(|(id, _, _)| id);
     if base_id.is_some() && catalog.heads.is_empty() {
         return Err("上次同步的版本已从云端消失，已暂停同步，请检查账号和目录".into());
     }
     // Published revisions are immutable. A manual sync still re-reads and verifies the archive.
     if run.automatic
-        && let Some((id, base)) = &saved
+        && let Some((id, base, paused)) = &saved
+        && *paused != enabled
         && catalog.heads.as_slice() == std::slice::from_ref(id)
         && local == base
         && files.contains_key(&format!("{PREFIX}{id}.smc"))
+        && local
+            .music_sources
+            .iter()
+            .all(|s| files.contains_key(&format!("{PREFIX}{}.script", s.digest)))
         && local
             .assets()
             .all(|key| files.contains_key(&format!("{PREFIX}{key}.cover")))
@@ -328,6 +362,7 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
     let mut parents = catalog.heads.clone();
     let mut target = local.clone();
     let mut existing = None;
+    let mut restoring_legacy = false;
     if let Some(first) = parents.first().cloned() {
         // 一次只归并两个分支，其他未参与的版本继续作为独立分支保留。
         let mut fork = parents.len() > 1;
@@ -339,7 +374,7 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
             .cloned()
             .unwrap_or(first);
         let mut selected = preferred.clone();
-        let mut base = saved.as_ref().map(|(_, library)| library.clone());
+        let mut base = saved.as_ref().map(|(_, library, _)| library.clone());
         parents = vec![preferred.clone()];
         if let Some(restore) = &run.restore {
             selected = restore.clone();
@@ -371,8 +406,66 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
             fork = true;
         }
         let revision = catalog.revision(remote, &selected).await?;
-        let cloud = fetch(remote, &files, &revision).await?;
-        let (merged, conflicts, reason) = decide(&run, base.as_ref(), local, &cloud, fork);
+        let original = fetch(remote, &files, &revision).await?;
+        restoring_legacy = run.restore.is_some() && original.schema_version == 1;
+        // 只让本机所用的设置参与合并、覆盖和恢复，发布时补回其他设置。
+        let mut cloud = original.clone();
+        cloud.project(platform, enabled);
+        let mut merge = Merge {
+            answers: run.decision.as_ref().map_or(&[], |d| d.answers.as_slice()),
+            ..Default::default()
+        };
+        let mut preserved = original.settings.clone();
+        let mut legacy_sources = None;
+        if selected != preferred {
+            let current = async {
+                let revision = catalog.revision(remote, &preferred).await?;
+                fetch(remote, &files, &revision).await
+            }
+            .await;
+            match current {
+                Ok(current) if run.restore.is_some() => {
+                    preserved = current.settings;
+                    if original.schema_version == 1 && current.schema_version >= 2 {
+                        legacy_sources = Some(current.music_sources);
+                    }
+                }
+                Ok(current) => {
+                    preserved = merge.branch_settings(base.as_ref(), &current, &original, local);
+                }
+                // 最新版本损坏时仍允许用户从完好的历史版本恢复。
+                Err(error) if run.restore.is_some() && error == CORRUPT => (),
+                Err(error) => return Err(error),
+            }
+        }
+        let (merged, mut reason) = decide(&run, base.as_ref(), local, &cloud, fork, &mut merge);
+        let conflicts = merge.conflicts;
+        let known: BTreeMap<_, _> = local.music_sources.iter().map(|s| (&s.digest, s)).collect();
+        let incoming: BTreeSet<_> = merged.music_sources.iter().map(|s| &s.digest).collect();
+        let scripts: Vec<_> = cloud
+            .music_sources
+            .iter()
+            .filter(|s| {
+                let existing = known.get(&s.digest);
+                (s.enabled && existing.is_none())
+                    || (s.auto_update
+                        && !existing
+                            .is_some_and(|old| old.auto_update && old.source_url == s.source_url))
+            })
+            .filter(|s| reason.is_some() || incoming.contains(&s.digest))
+            .map(|s| {
+                let mut label = format!("{} · {}", s.name, &s.digest[..12]);
+                if s.auto_update
+                    && let Some(url) = &s.source_url
+                {
+                    label.push_str(&format!(" · 自动更新自 {url}"));
+                }
+                label
+            })
+            .collect();
+        if !scripts.is_empty() {
+            reason.get_or_insert("云端包含新脚本或自动更新地址，请确认音乐源来源");
+        }
         target = if let Some(reason) = reason {
             let token = hash(
                 &serde_json::to_vec(&(
@@ -390,9 +483,13 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
                     token,
                     reason: reason.into(),
                     local: local.summary(),
-                    remote: Box::new(revision),
+                    remote: Box::new(Revision {
+                        summary: cloud.summary(),
+                        ..revision
+                    }),
                     conflicts,
                     mergeable: run.restore.is_none(),
+                    scripts,
                 });
             };
             if decision.token != token || (run.restore.is_some() && decision.mode != Mode::Remote) {
@@ -410,15 +507,27 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
             }
             merged
         };
-        if target == cloud && parents.len() == 1 && run.restore.is_none() {
+        if original.schema_version == 1 {
+            target.music_sources = legacy_sources.unwrap_or_else(|| local.music_sources.clone());
+        }
+        target.schema_version = 2;
+        for (key, prefs) in preserved {
+            target.settings.entry(key).or_insert(prefs);
+        }
+        if let Some(prefs) = local.settings.get(&platform) {
+            target
+                .settings
+                .entry(platform)
+                .or_insert_with(|| prefs.clone());
+        }
+        if target == original && parents.len() == 1 && run.restore.is_none() {
             existing = Some(selected);
         }
     } else if run.restore.is_some() || run.decision.is_some() {
         return Err("待确认的云端存档不存在".into());
     }
     target.validate().map_err(|e| e.to_string())?;
-    let after = sync_assets(remote, &files, &before, target).await?;
-    let changed = before.library != after.library;
+    let mut after = sync_assets(remote, &files, &before, target).await?;
     let summary = after.library.summary();
     let revision = if let Some(id) = existing {
         id
@@ -456,10 +565,25 @@ pub async fn run(db: &Database, source: &Source, remote: &dyn Remote, run: Run) 
     if !latest.heads.contains(&revision) {
         return Err("云端出现新版本，请重新同步".into());
     }
+    after.library.project(platform, enabled);
+    // 旧版快照仅恢复音乐库。保留本地音乐源与偏好，云端保留各自的最新版本。
+    if restoring_legacy {
+        after.library.schema_version = 1;
+        after.library.music_sources.clear();
+        after.library.settings.clear();
+    }
+    let settings_changed = !restoring_legacy && local.settings != after.library.settings;
+    let sources_changed = !restoring_legacy && local.music_sources != after.library.music_sources;
+    let changed = settings_changed
+        || sources_changed
+        || local.playlists != after.library.playlists
+        || local.favorites != after.library.favorites;
     db.commit_sync(&before, &after, &source.id, &revision)
         .map_err(|e| e.to_string())?;
     Ok(Outcome::Done {
         changed,
+        settings_changed,
+        sources_changed,
         pending: latest.heads.len() > 1,
         summary,
     })

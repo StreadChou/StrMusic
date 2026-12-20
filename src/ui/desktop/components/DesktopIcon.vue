@@ -2,6 +2,8 @@
 defineProps({ name: { type: String, default: "music" } });
 
 const paths = {
+  user: "M20 21a8 8 0 0 0-16 0M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  plus: "M12 5v14M5 12h14",
   home: "M3 10.8 12 3l9 7.8V21H3z M9 21v-6h6v6",
   search: "M20 20l-4-4m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z",
   arrow: "M4 12h15m-6-6 6 6-6 6",

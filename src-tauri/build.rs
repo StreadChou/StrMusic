@@ -50,6 +50,8 @@ fn main() {
         "import_music_source_from_url",
         "update_music_source",
         "set_music_source_enabled",
+        "set_music_source_options",
+        "refresh_music_source",
         "delete_music_source",
         "reorder_music_sources",
         "resolve_music_url",

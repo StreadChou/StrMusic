@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref } from "vue";
+import { reactive, ref, watch } from "vue";
 import { MAX_PLATFORM_NAME_LENGTH, normalizePlatformName, platformDefinitions } from "../../../logic/platformRegistry";
 import { usePreferences } from "./preferences";
 
@@ -7,6 +7,12 @@ const { settings, disabled, save } = usePreferences();
 const names = reactive({ ...settings.platformNames });
 const errors = reactive({});
 const reset = ref("");
+
+watch(() => settings.platformNames, (current, previous) => {
+  for (const { id } of platformDefinitions) {
+    if (names[id] === previous[id]) names[id] = current[id];
+  }
+});
 
 async function commit(id) {
   if (disabled.value) return;

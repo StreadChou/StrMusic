@@ -54,7 +54,7 @@ export async function loadTrackLyrics(track) {
   if (!key) throw new Error("当前歌曲缺少可用的歌词信息");
   if (lyricsCache.has(key)) return lyricsCache.get(key);
   if (pendingRequests.has(key)) return pendingRequests.get(key);
-  if (!isTauri()) throw new Error("同步歌词需要在桌面应用中加载");
+  if (!isTauri()) throw new Error("请在 StrMusic 应用中加载同步歌词");
 
   const request = invoke("load_track_lyrics", {
     request: {

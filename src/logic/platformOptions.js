@@ -1,5 +1,6 @@
 import { platformDefinitions } from "./platformRegistry";
 import { platformDisplayName } from "./settingsStore";
+import { defaultDiscoverySource } from "./routes";
 
 function platformOption(id) {
   return Object.freeze({
@@ -15,6 +16,6 @@ export const searchPlatforms = Object.freeze(
 );
 
 export const discoveryPlatforms = Object.freeze(
-  ["wy", "kg", "tx", "kw", "mg"].map(platformOption),
+  [defaultDiscoverySource, "kg", "tx", "kw", "mg"].map(platformOption),
 );
-export const defaultDiscoverySource = discoveryPlatforms[0].id;
+export { defaultDiscoverySource };

@@ -46,6 +46,7 @@ export async function discoverPlaylists({ source = defaultDiscoverySource, sort 
     const previewSorts = source === "wy" ? [{ id: "hot", name: "最热" }] : browserPreviewCatalog.sorts;
     const items = browserPreviewCatalog.items.map((item, index) => ({
       ...item,
+      cover: { preview: index + 1 },
       title: tag ? `${item.title} · ${previewTagName}` : item.title,
       id: String(Number(item.id) + tagSeed + index),
       source,
@@ -78,6 +79,6 @@ export function clearPlaylistCatalogCache() {
 }
 
 export async function loadAllPlaylistTracks(source, id) {
-  if (!isTauri()) throw new Error("请在桌面应用中 Fork 歌单");
+  if (!isTauri()) throw new Error("请在 StrMusic 应用中 Fork 歌单");
   return invoke("load_all_playlist_tracks", { source, id });
 }

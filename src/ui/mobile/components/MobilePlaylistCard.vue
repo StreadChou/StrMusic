@@ -84,9 +84,8 @@ const detail = computed(() => {
   width: 100%;
   aspect-ratio: 1;
   border: 1px solid rgba(255, 255, 255, .065);
-  border-radius: 18px;
+  border-radius: 13px;
   background: rgba(255, 255, 255, .04);
-  box-shadow: 0 16px 32px rgba(0, 0, 0, .18);
 }
 
 .m-playlist-card-art :deep(.m-cover),
@@ -153,20 +152,20 @@ const detail = computed(() => {
 
 .m-playlist-card-copy span {
   color: var(--m-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .m-playlist-card-copy .m-playlist-card-detail {
   overflow: hidden;
   color: var(--m-faint);
-  font-size: 9px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .m-playlist-card-copy small {
   color: var(--m-faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .m-playlist-card:active .m-playlist-card-art {
@@ -174,40 +173,36 @@ const detail = computed(() => {
   transition: transform 160ms ease;
 }
 
-.m-playlist-card--featured {
-  grid-column: span 2;
-  gap: 12px;
-}
-
-.m-playlist-card--featured .m-playlist-card-art {
-  aspect-ratio: 1.52;
-  border-radius: 24px;
-}
-
-.m-playlist-card--featured .m-playlist-card-copy strong {
-  font-size: 17px;
-  font-weight: 680;
-  letter-spacing: -.025em;
-}
-
-.m-playlist-card--featured .m-playlist-card-play {
-  right: 14px;
-  bottom: 14px;
-  width: 42px;
-  height: 42px;
-  border-color: transparent;
-  background: var(--m-red);
-  box-shadow: 0 10px 24px rgba(255, 77, 99, .25);
-}
-
-.m-playlist-card--featured .m-playlist-card-play .mobile-icon {
-  width: 17px;
-  height: 17px;
-}
-
-@media (min-width: 560px) {
+@media (orientation: portrait) {
   .m-playlist-card--featured {
-    grid-column: span 3;
+    grid-column: 1 / -1;
+    gap: 12px;
+  }
+
+  .m-playlist-card--featured .m-playlist-card-art {
+    aspect-ratio: 1.52;
+    border-radius: 24px;
+  }
+
+  .m-playlist-card--featured .m-playlist-card-copy strong {
+    font-size: 17px;
+    font-weight: 680;
+    letter-spacing: -.025em;
+  }
+
+  .m-playlist-card--featured .m-playlist-card-play {
+    right: 14px;
+    bottom: 14px;
+    width: 42px;
+    height: 42px;
+    border-color: transparent;
+    background: var(--m-red);
+    box-shadow: 0 10px 24px rgba(255, 77, 99, .25);
+  }
+
+  .m-playlist-card--featured .m-playlist-card-play .mobile-icon {
+    width: 17px;
+    height: 17px;
   }
 }
 </style>

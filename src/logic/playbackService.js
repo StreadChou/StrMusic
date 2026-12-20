@@ -13,6 +13,7 @@ export function toPlaybackTrack(track) {
 }
 
 export async function resolveMusicUrl(track, qualities = DEFAULT_PLAYBACK_QUALITY_PRIORITY, requestId) {
+  if (!isTauri()) throw new Error("请在 StrMusic 应用中播放音乐");
   const resolved = await invoke("resolve_music_url", {
     requestId,
     request: resolveRequest(track, qualities),

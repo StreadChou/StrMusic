@@ -27,6 +27,16 @@ export async function updateMusicSource(request) {
   return invoke("update_music_source", { request });
 }
 
+export async function setMusicSourceOptions(request) {
+  requireTauri();
+  return invoke("set_music_source_options", { request });
+}
+
+export async function refreshMusicSource(request) {
+  requireTauri();
+  return invoke("refresh_music_source", { request });
+}
+
 export async function setMusicSourceEnabled(id, enabled) {
   requireTauri();
   return invoke("set_music_source_enabled", { request: { id, enabled } });

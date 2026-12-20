@@ -80,7 +80,8 @@ async function toggleLike() {
     tabindex="0"
     :aria-label="`播放 ${track.title}，${track.artist || '未知歌手'}`"
     @click="play"
-    @keydown.enter="play"
+    @keydown.enter.self="play"
+    @keydown.space.self.prevent="play"
   >
     <span v-if="rank" :class="['m-track-rank', { 'm-track-rank--top': isTop }]">
       <span v-if="isCurrent" class="m-playing-wave" :class="{ 'is-paused': !player.isPlaying }" aria-hidden="true">
@@ -119,7 +120,7 @@ async function toggleLike() {
   min-width: 0;
   min-height: 68px;
   align-items: center;
-  gap: 11px;
+  gap: 9px;
   padding: 8px 4px;
   border-radius: 14px;
   outline: 0;
@@ -185,7 +186,7 @@ async function toggleLike() {
 
 .m-track-copy strong {
   color: #eeedf0;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 590;
 }
 
@@ -195,22 +196,22 @@ async function toggleLike() {
 
 .m-track-copy small {
   color: #848490;
-  font-size: 9.5px;
+  font-size: 12px;
 }
 
 .m-track-duration {
   flex: 0 0 auto;
-  color: #6f707c;
+  color: var(--m-faint);
   font-family: "SFMono-Regular", "Cascadia Code", monospace;
-  font-size: 8px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .m-track-like {
   display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: 40px;
+  height: 44px;
+  flex: 0 0 40px;
   place-items: center;
   padding: 0;
   border: 0;

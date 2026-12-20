@@ -29,6 +29,8 @@ import MobileIcon from "./MobileIcon.vue";
   width: fit-content;
   max-width: min(420px, calc(100vw - 36px));
   min-height: 42px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
   align-items: center;
   justify-content: center;
   gap: 8px;

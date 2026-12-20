@@ -37,7 +37,7 @@ function previewBoards(source) {
     update_note: "浏览器预览",
     track_count: previewTrackTitles.length,
     play_count: null,
-    cover: null,
+    cover: { preview: [5, 1, 3, 2, 4][index] },
   }));
 }
 
@@ -49,7 +49,7 @@ function previewTracks(source, boardId) {
     artist,
     album: "StrMusic 榜单预览",
     duration_seconds: 180 + index * 7,
-    cover: null,
+    cover: { preview: ((index + 2) % 6) + 1 },
   }));
 }
 

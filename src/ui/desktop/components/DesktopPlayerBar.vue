@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
+import SleepTimerButton from "../../shared/SleepTimerButton.vue";
 import DesktopIcon from "./DesktopIcon.vue";
 import SearchCover from "./SearchCover.vue";
 const props = defineProps({ player: { type: Object, required: true } });
@@ -128,8 +129,19 @@ function handleFooterClick(event) {
       <p v-else class="player-queue-empty">播放列表还是空的，点击歌曲即可加入。</p>
       <footer class="player-queue-footer"><button type="button" :disabled="!queue.length" @click="player.clearQueue">清空列表<q-tooltip :delay="350" anchor="top middle" self="bottom middle">清空播放列表</q-tooltip></button><span>{{ player.resolvedSourceName ? `${player.resolvedSourceName} · ${player.resolvedQuality || "自动音质"}` : "点击歌曲开始播放" }}</span></footer>
     </div>
-    <div class="now-playing"><div class="now-cover"><SearchCover :cover="track.cover" /></div><div class="now-meta"><strong>{{ track.title }}</strong><span>{{ playbackMeta }}</span></div></div>
+    <button class="now-playing" type="button" aria-label="打开全屏播放器" @click="emit('open-details')">
+      <span class="now-cover"><SearchCover :cover="track.cover" /></span>
+      <span class="now-meta"><strong>{{ track.title }}</strong><span>{{ playbackMeta }}</span></span>
+    </button>
     <div class="transport"><div class="transport-buttons"><button class="transport-button" type="button" aria-label="上一首" :disabled="!player.hasPrevious" @click="player.previous"><DesktopIcon name="previous" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">上一首</q-tooltip></button><button class="play-button" type="button" :aria-label="buffering ? '正在加载音频' : player.isPlaying ? '暂停' : '播放'" :aria-busy="buffering" @click="togglePlay"><q-spinner v-if="buffering" size="17px" color="white" /><DesktopIcon v-else :name="player.isPlaying ? 'pause' : 'play'" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">{{ buffering ? '正在加载' : player.isPlaying ? '暂停' : '播放' }}</q-tooltip></button><button class="transport-button" type="button" aria-label="下一首" :disabled="!player.hasNext" @click="player.next"><DesktopIcon name="next" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">下一首</q-tooltip></button></div></div>
-    <div class="player-tools"><span class="time-label">{{ formatTime(positionSeconds) }} / {{ formatTime(durationSeconds) }}</span><button type="button" class="player-tool-button" :class="{ active: player.shuffle }" :aria-label="`随机播放：${player.shuffle ? '已开启' : '已关闭'}`" @click="player.toggleShuffle"><DesktopIcon name="shuffle" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">随机播放：{{ player.shuffle ? '已开启' : '已关闭' }}</q-tooltip></button><button type="button" class="player-tool-button" :class="{ active: player.repeatMode !== 'off' }" :aria-label="`循环模式：${repeatLabel}`" @click="player.toggleRepeat"><DesktopIcon name="repeat" /><span v-if="player.repeatMode === 'one'" class="repeat-one">1</span><q-tooltip :delay="350" anchor="top middle" self="bottom middle">循环模式：{{ repeatLabel }}</q-tooltip></button><button type="button" class="player-tool-button queue-button" :class="{ active: queueOpen }" aria-label="播放列表" @click="toggleQueue"><DesktopIcon name="queue" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">播放列表</q-tooltip></button><span class="volume-icon" aria-label="音量"><DesktopIcon name="volume" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">音量</q-tooltip></span><q-slider class="volume-slider" :model-value="Math.round(player.volume * 100)" :min="0" :max="100" @update:model-value="player.setVolume" /></div>
+    <div class="player-tools">
+      <span class="time-label">{{ formatTime(positionSeconds) }} / {{ formatTime(durationSeconds) }}</span>
+      <SleepTimerButton @open="queueOpen = false" />
+      <button type="button" class="player-tool-button" :class="{ active: player.shuffle }" :aria-label="`随机播放：${player.shuffle ? '已开启' : '已关闭'}`" @click="player.toggleShuffle"><DesktopIcon name="shuffle" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">随机播放：{{ player.shuffle ? '已开启' : '已关闭' }}</q-tooltip></button>
+      <button type="button" class="player-tool-button" :class="{ active: player.repeatMode !== 'off' }" :aria-label="`循环模式：${repeatLabel}`" @click="player.toggleRepeat"><DesktopIcon name="repeat" /><span v-if="player.repeatMode === 'one'" class="repeat-one">1</span><q-tooltip :delay="350" anchor="top middle" self="bottom middle">循环模式：{{ repeatLabel }}</q-tooltip></button>
+      <button type="button" class="player-tool-button queue-button" :class="{ active: queueOpen }" aria-label="播放列表" @click="toggleQueue"><DesktopIcon name="queue" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">播放列表</q-tooltip></button>
+      <span class="volume-icon" aria-label="音量"><DesktopIcon name="volume" /><q-tooltip :delay="350" anchor="top middle" self="bottom middle">音量</q-tooltip></span>
+      <q-slider class="volume-slider" :model-value="Math.round(player.volume * 100)" :min="0" :max="100" @update:model-value="player.setVolume" />
+    </div>
   </footer>
 </template>

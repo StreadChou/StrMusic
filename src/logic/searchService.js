@@ -1,8 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { defaultSearchSource, defaultSearchType } from "./routes";
 export { searchPlatforms } from "./platformOptions";
-
-export const defaultSearchSource = "kw";
-export const defaultSearchType = "music";
+export { defaultSearchSource, defaultSearchType };
 
 export async function searchMusic({
   query, page = 1, source = defaultSearchSource, searchType = defaultSearchType,
@@ -35,7 +34,13 @@ const coverRequests = new Map();
 const maxCoverRequests = 120;
 
 export async function loadSearchCover(cover) {
-  if (!cover || !isTauri()) return null;
+  if (!cover) return null;
+  if (!isTauri()) {
+    const index = cover.preview;
+    return Number.isInteger(index) && index >= 1 && index <= 6
+      ? `${import.meta.env.BASE_URL}preview/${index}.webp`
+      : null;
+  }
 
   const key = JSON.stringify(cover);
   const existing = coverRequests.get(key);

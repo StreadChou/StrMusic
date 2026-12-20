@@ -18,7 +18,7 @@ const library = useUserLibrary();
 const { isFavoritePlaylist, toggleFavoritePlaylist } = useFavoritePlaylists();
 const favorite = computed(() => isFavoritePlaylist(props.playlist));
 const sourceLabel = computed(
-  () => platformDisplayName(props.playlist.source, props.playlist.source_name || "在线音乐"),
+  () => platformDisplayName(props.playlist.source, "在线音乐"),
 );
 const favoriteLoading = ref(false);
 const favoriteError = ref("");
@@ -132,7 +132,7 @@ async function forkPlaylist() {
       <div class="hero-art"><img v-if="image" :src="image" alt="" /><DesktopIcon v-else name="playlist" /></div>
       <div class="hero-info">
         <small>{{ sourceLabel }} · 歌单</small>
-        <h1>{{ playlist.title }}</h1>
+        <h1 :title="playlist.title">{{ playlist.title }}</h1>
         <p v-if="playlist.description" class="hero-description" :title="playlist.description">{{ playlist.description }}</p>
         <p class="hero-meta">{{ playlist.author || '未知创建者' }}<span v-if="playlist.song_count"> · {{ playlist.song_count }} 首歌曲</span></p>
         <div class="hero-actions">
@@ -156,27 +156,26 @@ async function forkPlaylist() {
 </template>
 
 <style scoped>
-.playlist-page { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; padding: 24px clamp(20px, 4vw, 42px); }
-.playlist-hero { display: flex; flex-shrink: 0; gap: clamp(14px, 2.5vw, 28px); margin-bottom: 20px; }
-.hero-art { position: relative; flex: 0 0 clamp(90px, 11vw, 124px); display: grid; place-items: center; overflow: hidden; border-radius: 10px; background: #ffffff14; }
+.playlist-page { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 24px var(--page-edge); }
+.playlist-hero { display: flex; align-items: center; flex-shrink: 0; gap: clamp(15px, 2.6vw, 28px); margin-bottom: 20px; }
+.hero-art { position: relative; flex: 0 0 clamp(110px, 14vw, 150px); aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; border-radius: 12px; background: #ffffff14; }
 .hero-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hero-art .desktop-icon { width: 35%; height: 35%; opacity: .5; }
 .hero-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.hero-info h1 { font-size: clamp(20px, 2.5vw, 30px); line-height: 1.25; margin: 5px 0 8px; overflow-wrap: anywhere; }
+.hero-info h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: clamp(22px, 2.6vw, 32px); font-weight: 650; line-height: 1.25; margin: 5px 0 8px; overflow-wrap: anywhere; }
 .hero-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 6px; line-height: 1.5; font-size: 13px; }
-.hero-info small, .hero-meta { color: #dddde2; font-size: 12px; }
-.hero-meta { margin: 0; }
-.hero-actions { display: flex; gap: 10px; margin-top: 4px; }
-.hero-actions button, .track-status button { display: inline-flex; align-items: center; gap: 6px; color: white; background: #ffffff19; border: 1px solid #ffffff26; border-radius: 7px; padding: 7px 12px; font-size: 13px; }
+.hero-info small, .hero-meta { color: var(--muted); font-size: 13px; }
+.hero-meta { margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.hero-actions button, .track-status button { display: inline-flex; align-items: center; gap: 6px; color: white; background: #ffffff10; border: 1px solid #ffffff20; border-radius: 20px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+.hero-actions button:disabled { cursor: default; opacity: .5; }
+.hero-actions button:hover:not(:disabled), .track-status button:hover { filter: brightness(1.12); }
 .hero-actions button:first-child { background: var(--red); border-color: transparent; }
 .hero-actions .desktop-icon { width: 15px; height: 15px; }
 .hero-actions button[aria-pressed="true"] { border-color: rgba(250, 59, 85, .65); background: rgba(250, 59, 85, .16); color: #ffdce2; }
 .hero-actions button.fork { border-color: rgba(255, 255, 255, .18); }
 .hero-actions button.fork:hover:not(:disabled) { border-color: rgba(250, 59, 85, .5); background: rgba(250, 59, 85, .12); }
 .favorite-error { margin: 8px 0 0; color: #ff9aa8; font-size: 11px; }
-.playlist-track-table { flex: 1; }
+.playlist-track-table { flex: 1; min-height: 155px; }
 .track-status { min-height: 30px; flex-shrink: 0; padding: 12px 0 0; color: #bfbfc6; text-align: center; font-size: 12px; }
-@media (max-width: 540px) {
-  .hero-actions { flex-wrap: wrap; }
-}
 </style>

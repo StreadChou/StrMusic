@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed } from "vue";
 import MobileCover from "./MobileCover.vue";
 import MobileIcon from "./MobileIcon.vue";
 
@@ -14,65 +14,6 @@ const props = defineProps({
   hasNext: { type: Boolean, default: false },
 });
 const emit = defineEmits(["open", "toggle-play", "previous", "next", "queue"]);
-const barElement = ref(null);
-const barWidth = ref(0);
-const barHeight = ref(0);
-let resizeObserver;
-
-function updateBarSize() {
-  if (!barElement.value) return;
-  barWidth.value = barElement.value.clientWidth;
-  barHeight.value = barElement.value.clientHeight;
-}
-
-onMounted(() => {
-  updateBarSize();
-  if (typeof ResizeObserver === "undefined") {
-    window.addEventListener("resize", updateBarSize);
-    return;
-  }
-  resizeObserver = new ResizeObserver(updateBarSize);
-  resizeObserver.observe(barElement.value);
-});
-
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect();
-  window.removeEventListener("resize", updateBarSize);
-});
-
-function roundPath(value) {
-  return Number(value.toFixed(2));
-}
-
-const borderPath = computed(() => {
-  const width = barWidth.value;
-  const height = barHeight.value;
-  if (!width || !height) return "";
-
-  const inset = 0.75;
-  const left = inset;
-  const top = inset;
-  const right = width - inset;
-  const bottom = height - inset;
-  const radius = Math.min(14.25, (right - left) / 2, (bottom - top) / 2);
-  const cornerX = left + radius;
-  const startY = top + radius + 4;
-
-  return [
-    `M ${left} ${roundPath(startY)}`,
-    `L ${left} ${top + radius}`,
-    `A ${radius} ${radius} 0 0 1 ${cornerX} ${top}`,
-    `L ${right - radius} ${top}`,
-    `A ${radius} ${radius} 0 0 1 ${right} ${top + radius}`,
-    `L ${right} ${bottom - radius}`,
-    `A ${radius} ${radius} 0 0 1 ${right - radius} ${bottom}`,
-    `L ${left + radius} ${bottom}`,
-    `A ${radius} ${radius} 0 0 1 ${left} ${bottom - radius}`,
-    `L ${left} ${roundPath(startY)}`,
-    "Z",
-  ].join(" ");
-});
-
 const statusLabel = computed(() => {
   if (props.error) return "播放失败 · 点击查看";
   if (props.loading && props.playing) return "正在缓冲";
@@ -86,20 +27,11 @@ const progressPercent = computed(() => {
 </script>
 
 <template>
-  <section ref="barElement" :class="['mobile-now-bar', { 'is-playing': playing }]" aria-label="正在播放">
-    <svg class="mobile-now-bar-border-progress" aria-hidden="true">
-      <path class="mobile-now-bar-border-track" :d="borderPath" />
-      <path
-        class="mobile-now-bar-border-value"
-        :d="borderPath"
-        pathLength="100"
-        :style="{ strokeDasharray: `${progressPercent} ${100 - progressPercent}` }"
-      />
-    </svg>
+  <section :class="['mobile-now-bar', { 'is-playing': playing }]" aria-label="正在播放">
+    <span class="progress" aria-hidden="true" :style="{ width: progressPercent + '%' }"></span>
     <button type="button" class="mobile-now-bar-main" aria-label="打开全屏播放器" @click="emit('open')">
       <span class="mobile-now-bar-cover">
         <MobileCover :cover="track.cover" fill />
-        <span class="mobile-now-bar-cover-pin" aria-hidden="true"></span>
       </span>
       <span class="mobile-now-bar-copy">
         <span class="mobile-now-bar-title-row">
@@ -154,58 +86,27 @@ const progressPercent = computed(() => {
 .mobile-now-bar {
   position: absolute;
   z-index: 49;
-  right: 10px;
+  right: calc(10px + var(--m-safe-right));
   bottom: calc(var(--m-tab-height) + var(--m-safe-bottom) + 8px);
-  left: 10px;
+  left: calc(10px + var(--m-safe-left));
   display: flex;
-  height: 56px;
+  height: var(--m-now-playing-height);
   align-items: center;
   gap: 5px;
   padding: 6px;
   overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: 15px;
-  background:
-    linear-gradient(120deg, rgba(37, 38, 46, .96), rgba(19, 20, 26, .96));
-  box-shadow:
-    0 14px 32px rgba(0, 0, 0, .3),
-    0 1px 0 rgba(255, 255, 255, .045) inset;
-  -webkit-backdrop-filter: blur(26px) saturate(1.3);
-  backdrop-filter: blur(26px) saturate(1.3);
+  border: 1px solid var(--m-line);
+  border-radius: 14px;
+  background: #1b1c23;
+  box-shadow: 0 6px 20px #0004;
 }
 
-.mobile-now-bar::before {
+.progress {
   position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 12% 0%, rgba(255, 77, 99, .13), transparent 38%);
-  content: "";
-  pointer-events: none;
-}
-
-.mobile-now-bar-border-progress {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.mobile-now-bar-border-track,
-.mobile-now-bar-border-value {
-  fill: none;
-  stroke-width: 1.5;
-}
-
-.mobile-now-bar-border-track {
-  stroke: rgba(255, 255, 255, .065);
-}
-
-.mobile-now-bar-border-value {
-  stroke: #ff7d8b;
-  stroke-linecap: round;
-  filter: drop-shadow(0 0 3px rgba(255, 77, 99, .45));
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--m-red);
 }
 
 .mobile-now-bar-main {
@@ -232,31 +133,8 @@ const progressPercent = computed(() => {
   flex: 0 0 42px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, .11);
-  border-radius: 50%;
+  border-radius: 9px;
   background: #282a33;
-  box-shadow: 0 7px 18px rgba(0, 0, 0, .25);
-}
-
-.mobile-now-bar-cover :deep(.m-cover) {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-}
-
-.mobile-now-bar.is-playing .mobile-now-bar-cover {
-  animation: mobile-now-bar-spin 16s linear infinite;
-}
-
-.mobile-now-bar-cover-pin {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 7px;
-  height: 7px;
-  border: 1px solid rgba(255, 255, 255, .6);
-  border-radius: 50%;
-  background: #16171e;
-  transform: translate(-50%, -50%);
 }
 
 .mobile-now-bar-copy {
@@ -279,8 +157,7 @@ const progressPercent = computed(() => {
   align-items: center;
   gap: 4px;
   color: #8d8d98;
-  font-family: "SFMono-Regular", "Cascadia Code", monospace;
-  font-size: 6px;
+  font-size: 10px;
   letter-spacing: .08em;
   line-height: 1;
 }
@@ -309,7 +186,7 @@ const progressPercent = computed(() => {
   max-width: 62%;
   flex: 0 1 auto;
   color: #f5f3ef;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 610;
   line-height: 1.25;
 }
@@ -317,8 +194,8 @@ const progressPercent = computed(() => {
 .mobile-now-bar-title-row small {
   min-width: 0;
   flex: 1 1 auto;
-  color: #777986;
-  font-size: 8px;
+  color: var(--m-muted);
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
 }
@@ -334,9 +211,9 @@ const progressPercent = computed(() => {
 
 .mobile-now-bar-action {
   display: grid;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
+  width: 36px;
+  height: 42px;
+  flex: 0 0 36px;
   place-items: center;
   padding: 0;
   border: 0;
@@ -356,8 +233,8 @@ const progressPercent = computed(() => {
 }
 
 .mobile-now-bar-action .mobile-icon {
-  width: 14px;
-  height: 14px;
+  width: 19px;
+  height: 19px;
 }
 
 .mobile-now-bar-play {
@@ -387,16 +264,6 @@ const progressPercent = computed(() => {
   stroke-width: 1.9;
 }
 
-@keyframes mobile-now-bar-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mobile-now-bar.is-playing .mobile-now-bar-cover {
-    animation: none;
-  }
-}
-
 @media (max-width: 360px) {
   .mobile-now-bar {
     right: 7px;
@@ -415,7 +282,7 @@ const progressPercent = computed(() => {
 
   .mobile-now-bar-action {
     width: 28px;
-    height: 28px;
+    height: 40px;
     flex-basis: 28px;
   }
 
@@ -430,7 +297,7 @@ const progressPercent = computed(() => {
   }
 
   .mobile-now-bar-title-row small {
-    font-size: 7.5px;
+    font-size: 10px;
   }
 }
 </style>

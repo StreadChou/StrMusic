@@ -50,6 +50,8 @@
     "allow-import-music-source-from-url",
     "allow-update-music-source",
     "allow-set-music-source-enabled",
+    "allow-set-music-source-options",
+    "allow-refresh-music-source",
     "allow-delete-music-source",
     "allow-reorder-music-sources",
     "allow-resolve-music-url",

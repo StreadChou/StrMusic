@@ -33,18 +33,25 @@ export function createAndroidPlayback(state, settings, onError, onStop) {
     state.error = payload.error;
     state.resolvedSourceName = payload.sourceName;
     state.resolvedQuality = payload.quality;
+    // Native snapshots convert elapsed time to wall time, which may vary by a millisecond.
+    const deadline = payload.sleepDeadline || 0;
+    if (!deadline || !state.sleepDeadline || Math.abs(deadline - state.sleepDeadline) > 100) {
+      state.sleepDeadline = deadline;
+    }
   });
 
   function send(action, fields = {}) {
     const request = { action, revision, sequence: ++sequence, ...fields };
-    pending = pending.then(async () => {
+    const result = pending.then(async () => {
       await ready;
       await invoke("android_playback", { request });
-    }).catch((error) => {
-      if (request.revision === revision && request.sequence === sequence) {
+    });
+    pending = result.catch((error) => {
+      if (action !== "timer" && request.revision === revision && request.sequence === sequence) {
         onError(error?.message || error || "无法控制 Android 播放服务");
       }
     });
+    return result;
   }
 
   function options() {
@@ -76,6 +83,9 @@ export function createAndroidPlayback(state, settings, onError, onStop) {
     },
     control(action, position) {
       if (state.currentIndex >= 0) send(action, { position });
+    },
+    setSleepTimer(minutes) {
+      return send("timer", { minutes });
     },
     stop() {
       revision += 1;

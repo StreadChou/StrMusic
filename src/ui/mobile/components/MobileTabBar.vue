@@ -1,4 +1,5 @@
 <script setup>
+import { primaryNavigation as items } from "../../../logic/routes";
 import MobileIcon from "./MobileIcon.vue";
 
 defineProps({
@@ -6,12 +7,6 @@ defineProps({
 });
 const emit = defineEmits(["select"]);
 
-const items = [
-  { id: "home", label: "首页", icon: "home" },
-  { id: "playlists", label: "歌单", icon: "playlist" },
-  { id: "rankings", label: "排行榜", icon: "ranking" },
-  { id: "profile", label: "我的", icon: "user" },
-];
 </script>
 
 <template>
@@ -25,7 +20,7 @@ const items = [
       @click="emit('select', item.id)"
     >
       <span class="mobile-tabbar-icon"><MobileIcon :name="item.icon" /></span>
-      <span class="mobile-tabbar-label">{{ item.label }}</span>
+      <span class="mobile-tabbar-label">{{ item.compactLabel || item.label }}</span>
     </button>
   </nav>
 </template>
@@ -38,13 +33,12 @@ const items = [
   bottom: 0;
   left: 0;
   display: grid;
-  height: calc(var(--m-tab-height, 70px) + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--m-tab-height) + var(--m-safe-bottom));
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: start;
-  padding: 7px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 7px calc(10px + var(--m-safe-right)) calc(6px + var(--m-safe-bottom)) calc(10px + var(--m-safe-left));
   border-top: 1px solid rgba(255, 255, 255, .075);
   background: rgba(9, 10, 15, .88);
-  box-shadow: 0 -18px 44px rgba(0, 0, 0, .16);
   -webkit-backdrop-filter: blur(26px) saturate(1.3);
   backdrop-filter: blur(26px) saturate(1.3);
 }
@@ -53,7 +47,7 @@ const items = [
   position: relative;
   display: flex;
   min-width: 0;
-  height: 55px;
+  height: 49px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -62,7 +56,7 @@ const items = [
   border: 0;
   border-radius: 16px;
   background: transparent;
-  color: #797986;
+  color: var(--m-muted);
   font: inherit;
   cursor: pointer;
   transition: color 180ms ease, transform 180ms ease;
@@ -73,7 +67,7 @@ const items = [
 }
 
 .mobile-tabbar-item.is-active {
-  color: #fff;
+  color: var(--m-red);
 }
 
 .mobile-tabbar-icon {
@@ -87,8 +81,7 @@ const items = [
 }
 
 .mobile-tabbar-item.is-active .mobile-tabbar-icon {
-  background: rgba(255, 77, 99, .13);
-  color: #ff8b9a;
+  color: var(--m-red);
 }
 
 .mobile-tabbar-icon .mobile-icon {
@@ -104,7 +97,7 @@ const items = [
 .mobile-tabbar-label {
   overflow: hidden;
   max-width: 100%;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 570;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -115,5 +108,11 @@ const items = [
     padding-right: 5px;
     padding-left: 5px;
   }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .mobile-tabbar { padding-block: 1px calc(1px + var(--m-safe-bottom)); }
+  .mobile-tabbar-item { flex-direction: row; gap: 5px; height: 44px; }
+  .mobile-tabbar-label { font-size: 13px; }
 }
 </style>

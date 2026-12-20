@@ -1,6 +1,8 @@
 <script setup>
-import { computed, ref } from "vue";
-import { defaultDiscoverySource, discoveryPlatforms } from "../../../logic/platformOptions";
+import { vRevealSelection } from "../../shared/usePageScroll";
+import { computed, ref, watch } from "vue";
+import { useNavigation } from "../../../logic/navigation";
+import { discoveryPlatforms } from "../../../logic/platformOptions";
 import { platformDisplayName } from "../../../logic/settingsStore";
 import { useRankings } from "../../../logic/useRankings";
 import MobileAppHeader from "../components/MobileAppHeader.vue";
@@ -9,7 +11,10 @@ import MobileIcon from "../components/MobileIcon.vue";
 import MobileTrackRow from "../components/MobileTrackRow.vue";
 
 const emit = defineEmits(["search", "open-menu", "open-profile"]);
-const source = ref(defaultDiscoverySource);
+const props = defineProps({ route: { type: Object, required: true } });
+const { updateRoute } = useNavigation();
+const scroll = ref(null);
+const source = computed(() => props.route.source);
 const {
   boards,
   boardLoading,
@@ -20,34 +25,31 @@ const {
   trackLoading,
   loadingAll,
   trackError,
-  total,
-  selectBoard,
+  displayTotal,
+  virtualTotal,
+  rowsForRange,
   requestAllTracks,
   retryBoards,
   retryTracks,
-} = useRankings(() => source.value);
+} = useRankings(() => source.value, () => props.route.board);
 
 const currentSource = computed(() => platformDisplayName(source.value, source.value));
-const displayTotal = computed(() => total.value || selectedBoard.value?.track_count || 0);
+
+watch([source, selectedBoardId], () => {
+  if (scroll.value) scroll.value.scrollTop = 0;
+});
 
 function chooseSource(id) {
-  if (source.value !== id) source.value = id;
+  if (source.value !== id) updateRoute({ source: id, board: "" });
 }
 
 function handleScroll(event) {
-  if (event.currentTarget.scrollTop > 220 && tracks.value.length) {
-    requestAllTracks();
-  }
-}
-
-function retryAll() {
-  if (boardError.value) retryBoards();
-  else retryTracks();
+  if (event.currentTarget.scrollTop > 0) requestAllTracks();
 }
 </script>
 
 <template>
-  <main class="mobile-page-scroll rankings-page" aria-label="排行榜" @scroll.passive="handleScroll">
+  <main ref="scroll" class="mobile-page-scroll rankings-page" aria-label="排行榜" @scroll.passive="handleScroll">
     <div class="mobile-page-body">
       <MobileAppHeader
         @open-menu="emit('open-menu')"
@@ -55,7 +57,7 @@ function retryAll() {
         @open-profile="emit('open-profile')"
       />
 
-      <div class="m-pill-row ranking-sources" aria-label="榜单平台">
+      <div v-reveal-selection="source" class="m-pill-row ranking-sources" aria-label="榜单平台">
         <button
           v-for="platform in discoveryPlatforms"
           :key="platform.id"
@@ -79,17 +81,18 @@ function retryAll() {
         </div>
         <div v-else-if="boardError" class="m-state ranking-board-error">
           <span class="m-state-mark"><MobileIcon name="ranking" /></span>
-          <strong>榜单暂时没有送达</strong>
+          <strong>榜单加载失败</strong>
           <p>{{ boardError }}</p>
           <button type="button" class="m-secondary-button" @click="retryBoards">重新加载</button>
         </div>
-        <div v-else class="ranking-board-row">
+        <div v-else v-reveal-selection="selectedBoardId" data-page-scroll class="ranking-board-row">
           <button
             v-for="board in boards"
             :key="board.id"
             type="button"
             :class="['ranking-board-card', { 'is-active': selectedBoardId === board.id }]"
-            @click="selectBoard(board.id)"
+            :aria-pressed="selectedBoardId === board.id"
+            @click="updateRoute({ board: board.id })"
           >
             <span class="ranking-board-art">
               <MobileCover :cover="board.cover" fill />
@@ -105,12 +108,10 @@ function retryAll() {
         <section class="ranking-tracks" aria-label="榜单曲目">
           <header class="m-section-head ranking-track-head">
             <div class="m-section-title">
-              <h2>实时曲目</h2>
+              <h2>{{ selectedBoard.name }}</h2>
               <p>{{ displayTotal ? `共 ${displayTotal} 首` : "平台实时榜单" }}</p>
             </div>
-            <span :class="['ranking-live-state', { 'is-loading': loadingAll }]">
-              <i></i>{{ loadingAll ? "载入中" : "LIVE" }}
-            </span>
+            <span v-if="loadingAll" class="ranking-live-state">载入中…</span>
           </header>
 
           <div v-if="trackLoading && !tracks.length" class="ranking-tracks-loading">
@@ -122,23 +123,35 @@ function retryAll() {
           </div>
           <div v-else-if="trackError && !tracks.length" class="m-state">
             <span class="m-state-mark"><MobileIcon name="music" /></span>
-            <strong>曲目暂时没有送达</strong>
+            <strong>曲目加载失败</strong>
             <p>{{ trackError }}</p>
-            <button type="button" class="m-secondary-button" @click="retryAll">重新加载</button>
+            <button type="button" class="m-secondary-button" @click="retryTracks">重新加载</button>
           </div>
-          <div v-else class="ranking-track-list">
-            <MobileTrackRow
-              v-for="(track, index) in tracks"
-              :key="`${track.id || index}:${index}`"
-              :track="track"
-              :index="index"
-              :source="source"
-              :source-name="currentSource"
-              :rank="Number(track.rank) || index + 1"
-              :emphasize-top="3"
-              :queue="tracks"
-            />
-          </div>
+          <div v-else-if="!virtualTotal" class="m-state" role="status">这个榜单暂时没有公开曲目</div>
+          <q-virtual-scroll
+            v-else
+            :key="selectedBoardId"
+            class="ranking-track-list"
+            :items-size="trackError ? tracks.length : virtualTotal"
+            :items-fn="rowsForRange"
+            :scroll-target="scroll"
+            :virtual-scroll-item-size="68"
+          >
+            <template #default="{ item: track, index }">
+              <MobileTrackRow
+                v-if="track"
+                :key="`${track.id}:${index}`"
+                :track="track"
+                :index="index"
+                :source="source"
+                :source-name="currentSource"
+                :rank="Number(track.rank) || index + 1"
+                :emphasize-top="3"
+                :queue="tracks"
+              />
+              <div v-else :key="index" class="ranking-placeholder" aria-hidden="true"><span class="m-skeleton"></span></div>
+            </template>
+          </q-virtual-scroll>
           <div v-if="trackError && tracks.length" class="ranking-inline-error" role="alert">
             <span>{{ trackError }}</span>
             <button type="button" @click="retryTracks">重试</button>
@@ -156,6 +169,8 @@ function retryAll() {
     transparent;
 }
 
+.ranking-sources { padding-top: 10px; }
+
 .ranking-board-section {
   margin-top: 16px;
 }
@@ -165,9 +180,9 @@ function retryAll() {
   align-items: center;
   justify-content: space-between;
   padding: 0 20px 10px;
-  color: #6d6e7a;
+  color: var(--m-muted);
   font-family: "SFMono-Regular", monospace;
-  font-size: 8px;
+  font-size: 12px;
   letter-spacing: .08em;
 }
 
@@ -225,7 +240,7 @@ function retryAll() {
   bottom: 6px;
   color: rgba(255, 255, 255, .66);
   font-family: "SFMono-Regular", monospace;
-  font-size: 7px;
+  font-size: 11px;
 }
 
 .ranking-board-card strong {
@@ -240,7 +255,7 @@ function retryAll() {
 .ranking-board-card small {
   overflow: hidden;
   color: #747581;
-  font-size: 8px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -291,30 +306,17 @@ function retryAll() {
   gap: 6px;
   color: #81818d;
   font-family: "SFMono-Regular", monospace;
-  font-size: 7px;
+  font-size: 11px;
   letter-spacing: .1em;
-}
-
-.ranking-live-state i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--m-red);
-  box-shadow: 0 0 8px rgba(255, 77, 99, .5);
-}
-
-.ranking-live-state.is-loading i {
-  animation: ranking-pulse 1s ease-in-out infinite alternate;
-}
-
-@keyframes ranking-pulse {
-  from { opacity: .28; }
-  to { opacity: 1; }
 }
 
 .ranking-track-list {
   padding: 0 10px;
 }
+
+.ranking-track-list :deep(.m-track-row), .ranking-placeholder { height: 68px; }
+.ranking-placeholder { display: flex; align-items: center; padding: 0 14px; }
+.ranking-placeholder span { width: 65%; height: 14px; }
 
 .ranking-tracks-loading {
   display: grid;
@@ -354,13 +356,13 @@ function retryAll() {
   gap: 8px;
   margin: 8px 18px 0;
   color: #ff9ba7;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .ranking-inline-error button {
   border: 0;
   background: transparent;
   color: #fff;
-  font-size: 9px;
+  font-size: 12px;
 }
 </style>

@@ -1,6 +1,6 @@
 use super::*;
-use crate::storage::{is_private_host, is_private_ip};
-use reqwest::{Method, StatusCode, dns, header};
+use crate::storage::{DownloadResolver, is_private_host};
+use reqwest::{Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -10,21 +10,6 @@ const CREATE_FAILED: &str =
     "无法新建文件夹（HTTP 405）。请进入可写的挂载目录，若文件夹已存在，请直接选择它。";
 const MAX_REDIRECTS: usize = 5;
 const PROXY_HINT: &str = "使用 OpenList 时，可将对应存储的 WebDAV 策略改为「本地代理」。";
-
-// Filter the actual connection addresses so a second DNS lookup cannot bypass validation.
-struct DownloadResolver;
-
-impl dns::Resolve for DownloadResolver {
-    fn resolve(&self, name: dns::Name) -> dns::Resolving {
-        Box::pin(async move {
-            let addresses = tokio::net::lookup_host((name.as_str(), 0))
-                .await?
-                .filter(|addr| !is_private_ip(addr.ip()))
-                .collect::<Vec<_>>();
-            Ok(Box::new(addresses.into_iter()) as dns::Addrs)
-        })
-    }
-}
 
 fn download_url(base: &Url, location: &str) -> Option<Url> {
     let location = location.trim();

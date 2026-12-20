@@ -168,8 +168,8 @@ function formatDate(seconds) {
           <UserPlaylistCover :playlist="playlist" fill />
         </div>
         <div class="user-playlist-hero-info">
-          <small>{{ isLiked ? "SPECIAL PLAYLIST · 我喜欢的音乐" : "MY PLAYLIST · 我的歌单" }}</small>
-          <h1>{{ title }}</h1>
+          <small>{{ isLiked ? '我的喜欢' : '我的歌单' }}</small>
+          <h1 :title="title">{{ title }}</h1>
           <p v-if="playlist.description" class="user-playlist-description" :title="playlist.description">{{ playlist.description }}</p>
           <p class="user-playlist-meta">
             {{ playlist.trackCount }} 首歌曲
@@ -198,7 +198,7 @@ function formatDate(seconds) {
         <div><DesktopIcon :name="isLiked ? 'heart' : 'playlist'" /></div>
         <strong>{{ isLiked ? "还没有喜欢的歌曲" : "这张歌单还是空的" }}</strong>
         <span v-if="isLiked">在搜索结果或公开歌单的歌曲列表点击爱心，歌曲会加入这里。</span>
-        <span v-else>目前可以通过 Fork 公开歌单创建带曲目的歌单，后续会支持直接向自建歌单添加歌曲。</span>
+        <span v-else>打开公开歌单，点击 Fork 可将整张歌单复制到「我的歌单」。</span>
         <button v-if="isLiked" type="button" @click="emit('search')">去搜索音乐</button>
       </div>
     </template>
@@ -226,18 +226,18 @@ function formatDate(seconds) {
 </template>
 
 <style scoped>
-.user-playlist-page { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; padding: 24px clamp(20px, 4vw, 42px); }
+.user-playlist-page { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 24px var(--page-edge); }
 .user-playlist-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 13px; color: var(--muted); font-size: 12px; }
 .user-playlist-state-error button { padding: 6px 12px; border: 1px solid rgba(255,255,255,.14); border-radius: 6px; background: rgba(255,255,255,.05); color: var(--text); cursor: pointer; }
-.user-playlist-hero { display: flex; flex-shrink: 0; gap: clamp(15px, 2.6vw, 28px); margin-bottom: 20px; }
+.user-playlist-hero { display: flex; align-items: center; flex-shrink: 0; gap: clamp(15px, 2.6vw, 28px); margin-bottom: 20px; }
 .user-playlist-hero-art { width: clamp(110px, 14vw, 150px); height: clamp(110px, 14vw, 150px); flex: 0 0 clamp(110px, 14vw, 150px); overflow: hidden; border-radius: 12px; background: rgba(255,255,255,.05); box-shadow: 0 16px 36px rgba(0,0,0,.24); }
 .user-playlist-hero-info { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; justify-content: center; }
-.user-playlist-hero-info > small { color: #ff91a0; font-family: "SFMono-Regular", monospace; font-size: 9px; letter-spacing: .1em; }
-.user-playlist-hero-info h1 { margin: 6px 0 7px; font-size: clamp(22px, 3vw, 34px); font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; }
+.user-playlist-hero-info > small { color: var(--muted); font-size: 13px; }
+.user-playlist-hero-info h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 5px 0 8px; font-size: clamp(22px, 2.6vw, 32px); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
 .user-playlist-description { display: -webkit-box; max-width: 720px; margin: 0 0 5px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: #c2c2cb; font-size: 12px; line-height: 1.55; }
-.user-playlist-meta { margin: 0; color: var(--muted); font-size: 11px; }
-.user-playlist-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 10px; }
-.user-playlist-actions button { display: inline-flex; min-height: 33px; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid rgba(255,255,255,.13); border-radius: 7px; background: rgba(255,255,255,.055); color: var(--text); font-size: 11px; cursor: pointer; }
+.user-playlist-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.user-playlist-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.user-playlist-actions button { display: inline-flex; min-height: 36px; align-items: center; gap: 6px; padding: 0 14px; border: 1px solid #ffffff20; border-radius: 20px; background: #ffffff10; color: var(--text); font-size: 13px; cursor: pointer; }
 .user-playlist-actions button:hover:not(:disabled) { background: rgba(255,255,255,.1); }
 .user-playlist-actions button:disabled { cursor: not-allowed; opacity: .4; }
 .user-playlist-actions button:first-child { border-color: transparent; background: var(--red); }
@@ -246,17 +246,14 @@ function formatDate(seconds) {
 .user-playlist-actions button.delete.confirming { border-color: rgba(250,59,85,.38); background: rgba(250,59,85,.14); color: #ffb0ba; }
 .user-playlist-actions .desktop-icon { width: 14px; height: 14px; }
 .user-playlist-inline-error { margin: 8px 0 0; color: #ff9aa8; font-size: 11px; }
-.user-playlist-track-table { flex: 1; }
+.user-playlist-track-table { flex: 1; min-height: 155px; }
 .user-playlist-empty { display: flex; flex: 1; min-height: 230px; flex-direction: column; align-items: center; justify-content: center; gap: 9px; color: var(--muted); text-align: center; }
 .user-playlist-empty > div { display: grid; width: 54px; height: 54px; place-items: center; margin-bottom: 2px; border: 1px solid var(--line); border-radius: 50%; color: #858591; }
 .user-playlist-empty .desktop-icon { width: 23px; height: 23px; }
 .user-playlist-empty strong { color: var(--text); font-size: 15px; font-weight: 560; }
 .user-playlist-empty span { max-width: 480px; font-size: 11px; line-height: 1.6; }
 .user-playlist-empty button { margin-top: 6px; padding: 7px 12px; border: 1px solid rgba(250,59,85,.32); border-radius: 6px; background: rgba(250,59,85,.13); color: #ffc0c8; font-size: 11px; cursor: pointer; }
-@media (max-width: 620px) {
-  .user-playlist-page { padding: 20px 16px; }
-  .user-playlist-hero { gap: 13px; }
-  .user-playlist-hero-art { width: 88px; height: 88px; flex-basis: 88px; }
+@media (max-width: 900px) {
   .user-playlist-actions { gap: 6px; }
   .user-playlist-actions button { padding-inline: 8px; }
 }

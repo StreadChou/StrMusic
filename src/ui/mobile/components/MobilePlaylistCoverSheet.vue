@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import MobileSheet from "./MobileSheet.vue";
 import MobileCover from "./MobileCover.vue";
 import MobileIcon from "./MobileIcon.vue";
@@ -26,28 +26,23 @@ const panY = ref(0);
 const localError = ref("");
 const dragState = ref(null);
 const viewportWidth = ref(300);
-let imageElement = null;
 let cropGeneration = 0;
 const outputSize = 512;
 
 const visibleError = computed(() => localError.value || props.error);
-const displayWidth = computed(() => {
-  if (!imageElement) return 0;
-  const base = viewportWidth.value / Math.min(imageElement.naturalWidth, imageElement.naturalHeight);
-  return imageElement.naturalWidth * base * zoom.value;
+const scale = computed(() => {
+  const image = cropElement.value;
+  return image ? viewportWidth.value * zoom.value / Math.min(image.naturalWidth, image.naturalHeight) : 0;
 });
-const displayHeight = computed(() => {
-  if (!imageElement) return 0;
-  const base = viewportWidth.value / Math.min(imageElement.naturalWidth, imageElement.naturalHeight);
-  return imageElement.naturalHeight * base * zoom.value;
-});
+const displayWidth = computed(() => (cropElement.value?.naturalWidth || 0) * scale.value);
+const displayHeight = computed(() => (cropElement.value?.naturalHeight || 0) * scale.value);
 const cropStyle = computed(() => ({
   width: `${displayWidth.value}px`,
   height: `${displayHeight.value}px`,
   transform: `translate(calc(-50% + ${panX.value}px), calc(-50% + ${panY.value}px))`,
 }));
 
-watch([() => props.open, () => props.playlist], async ([open]) => {
+watch([() => props.open, () => props.playlist], ([open]) => {
   if (!open || !props.playlist) return;
   mode.value = props.playlist.coverMode || "auto";
   selectedTrackId.value = props.playlist.coverTrackId ?? null;
@@ -57,9 +52,26 @@ watch([() => props.open, () => props.playlist], async ([open]) => {
   panX.value = 0;
   panY.value = 0;
   releaseCropImage();
-  await nextTick();
-  if (cropViewport.value) viewportWidth.value = cropViewport.value.clientWidth || 300;
 }, { immediate: true });
+
+watch(cropViewport, (element, _, onCleanup) => {
+  if (!element) return;
+  function resizeCrop() {
+    const width = element.clientWidth;
+    if (!width || width === viewportWidth.value) return;
+    // Keep the same part of the source image inside the square after rotation.
+    const ratio = width / viewportWidth.value;
+    dragState.value = null;
+    panX.value *= ratio;
+    panY.value *= ratio;
+    viewportWidth.value = width;
+    clampPan();
+  }
+  resizeCrop();
+  const observer = new ResizeObserver(resizeCrop);
+  observer.observe(element);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
 
 function close() {
   if (!props.busy) emit("close");
@@ -68,11 +80,6 @@ function close() {
 function chooseMode(nextMode) {
   mode.value = nextMode;
   localError.value = "";
-  if (nextMode === "custom") {
-    nextTick(() => {
-      if (cropViewport.value) viewportWidth.value = cropViewport.value.clientWidth || 300;
-    });
-  }
 }
 
 function chooseFile() {
@@ -123,20 +130,16 @@ async function loadCropImage(url) {
   if (generation !== cropGeneration) return;
   releaseCropImage();
   cropUrl.value = url;
-  imageElement = image;
   cropElement.value = image;
   zoom.value = 1;
   panX.value = 0;
   panY.value = 0;
-  await nextTick();
-  viewportWidth.value = cropViewport.value?.clientWidth || 300;
-  clampPan();
 }
 
 function releaseCropImage() {
   cropGeneration += 1;
   cropUrl.value = "";
-  imageElement = null;
+  dragState.value = null;
   cropElement.value = null;
 }
 
@@ -153,7 +156,7 @@ function updateZoom(event) {
 }
 
 function startDrag(event) {
-  if (!imageElement || event.pointerType === "mouse" && event.button !== 0) return;
+  if (!cropElement.value || event.pointerType === "mouse" && event.button !== 0) return;
   event.currentTarget.setPointerCapture?.(event.pointerId);
   dragState.value = {
     pointerId: event.pointerId,
@@ -178,6 +181,7 @@ function endDrag(event) {
 }
 
 function cropToDataUrl() {
+  const imageElement = cropElement.value;
   if (!imageElement) return null;
   const viewport = viewportWidth.value;
   if (!viewport) return null;
@@ -227,7 +231,7 @@ function submit() {
     return;
   }
   if (mode.value === "custom") {
-    if (imageElement) {
+    if (cropElement.value) {
       const cropped = cropToDataUrl();
       if (cropped) customData.value = cropped;
     }
@@ -502,7 +506,7 @@ onBeforeUnmount(releaseCropImage);
 
 .cover-crop-viewport {
   position: relative;
-  width: min(100%, 320px);
+  width: min(100%, 320px, 48dvh);
   aspect-ratio: 1;
   overflow: hidden;
   justify-self: center;

@@ -7,6 +7,13 @@ const emit = defineEmits(["search"]);
 const draft = defineModel({ type: String, required: true });
 const input = ref(null);
 
+defineExpose({
+  focus() {
+    input.value?.focus();
+    input.value?.select();
+  },
+});
+
 function submit() {
   const query = draft.value.trim();
   if (query) emit("search", query);
@@ -25,8 +32,8 @@ function clear() {
       v-model="draft"
       type="text"
       :autofocus="autofocus"
-      placeholder="搜索歌曲、歌手或专辑"
-      aria-label="搜索歌曲、歌手或专辑"
+      placeholder="搜索歌曲、歌手或歌单"
+      aria-label="搜索歌曲、歌手或歌单"
     />
     <button v-if="draft" type="button" aria-label="清空搜索" @click="clear">
       <DesktopIcon name="clear" />
@@ -45,8 +52,8 @@ function clear() {
 .search-field button { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .search-field button:hover:not(:disabled) { background: rgba(255, 255, 255, .08); color: var(--text); }
 .search-field button:disabled { opacity: .45; cursor: default; }
-.search-field--compact { height: 35px; gap: 0; padding: 0 2px 0 8px; border-radius: 4px; }
-.search-field--compact input { min-height: 0; padding-inline: 3px; font-size: 11px; }
+.search-field--compact { height: 38px; gap: 0; padding: 0 6px 0 12px; border-radius: 20px; background: rgba(255,255,255,.06); }
+.search-field--compact input { min-height: 0; padding-inline: 3px; font-size: 13px; }
 .search-field--compact button { width: 30px; height: 30px; border-radius: 4px; }
 .search-field--compact .desktop-icon { width: 17px; height: 17px; }
 </style>

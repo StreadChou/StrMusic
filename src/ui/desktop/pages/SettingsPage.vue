@@ -1,10 +1,13 @@
 <script setup>
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { settingsSections } from "../../../logic/routes";
 import { sync } from "../../../logic/syncStore";
+import MusicSourcesPanel from "../components/MusicSourcesPanel.vue";
 import AppUpdatePanel from "../../shared/AppUpdatePanel.vue";
 import LibrarySyncPanel from "../../shared/LibrarySyncPanel.vue";
 import AudioPreferences from "../../shared/settings/AudioPreferences.vue";
 import LyricPreferences from "../../shared/settings/LyricPreferences.vue";
+import LocalPreferences from "../../shared/settings/LocalPreferences.vue";
 import PlatformNames from "../../shared/settings/PlatformNames.vue";
 import QualityOrder from "../../shared/settings/QualityOrder.vue";
 import SettingsIcon from "../../shared/settings/SettingsIcon.vue";
@@ -12,21 +15,16 @@ import { languages, usePreferences } from "../../shared/settings/preferences";
 import "../../shared/settings/preferences.css";
 
 const { settings, disabled, failure, save } = usePreferences();
-const tabs = [
-  { id: "basic", label: "基本设置" },
-  { id: "playback", label: "播放与音频" },
-  { id: "lyrics", label: "歌词显示" },
-  { id: "platforms", label: "平台名称" },
-  { id: "sync", label: "数据同步" },
-];
-const active = ref("basic");
+const props = defineProps({ section: { type: String, default: "" } });
+const emit = defineEmits(["open-section"]);
+const tabs = [{ id: "", label: "基本设置" }, ...settingsSections];
+const active = computed(() => props.section);
 const panel = ref(null);
 const buttons = ref([]);
 
-function select(id) {
-  active.value = id;
+watch(active, () => {
   panel.value.scrollTop = 0;
-}
+}, { flush: "post" });
 
 function switchTab(event, index) {
   let target;
@@ -38,7 +36,7 @@ function switchTab(event, index) {
     default: return;
   }
   event.preventDefault();
-  select(tabs[target].id);
+  emit("open-section", tabs[target].id);
   nextTick(() => buttons.value[target]?.focus());
 }
 </script>
@@ -54,7 +52,7 @@ function switchTab(event, index) {
       <nav class="tabs" role="tablist" aria-label="设置分类">
         <button v-for="(tab, index) in tabs" :id="`settings-tab-${tab.id}`" :key="tab.id" ref="buttons"
           role="tab" type="button" :aria-selected="active === tab.id" :tabindex="active === tab.id ? 0 : -1"
-          aria-controls="settings-panel" @keydown="switchTab($event, index)" @click="select(tab.id)">
+          aria-controls="settings-panel" @keydown="switchTab($event, index)" @click="emit('open-section', tab.id)">
           {{ tab.label }}
           <span v-if="tab.id === 'sync' && (sync.review || sync.error)" class="attention" aria-label="需要处理"></span>
         </button>
@@ -63,7 +61,7 @@ function switchTab(event, index) {
     <div id="settings-panel" ref="panel" class="panel" role="tabpanel" tabindex="0" :aria-labelledby="`settings-tab-${active}`">
       <div class="panel-content">
         <p v-if="failure" class="pref-error" role="alert">{{ failure }}</p>
-        <div v-if="active === 'basic'" class="pref-stack">
+        <div v-if="!active || active === 'language'" class="pref-stack">
           <section>
             <h2 class="pref-heading">界面</h2>
             <div class="pref-group">
@@ -77,7 +75,7 @@ function switchTab(event, index) {
                   <SettingsIcon name="down" />
                 </span>
               </label>
-              <div class="pref-row window-row">
+              <div v-if="!active" class="pref-row window-row">
                 <div class="pref-copy">
                   <span class="pref-name">窗口按钮样式</span>
                   <span v-if="settings.windowControlStyleIsDefault" class="pref-note">当前跟随系统</span>
@@ -93,16 +91,17 @@ function switchTab(event, index) {
               </div>
             </div>
           </section>
-          <section>
+          <LocalPreferences v-if="!active" />
+          <section v-if="!active">
             <h2 class="pref-heading">应用更新</h2>
             <AppUpdatePanel />
           </section>
         </div>
-        <div v-else-if="active === 'playback'" class="pref-stack audio-layout">
-          <QualityOrder />
-          <AudioPreferences />
-        </div>
+        <AppUpdatePanel v-else-if="active === 'update'" />
+        <QualityOrder v-else-if="active === 'quality'" />
+        <AudioPreferences v-else-if="active === 'playback'" />
         <LyricPreferences v-else-if="active === 'lyrics'" />
+        <MusicSourcesPanel v-else-if="active === 'sources'" />
         <PlatformNames v-else-if="active === 'platforms'" />
         <LibrarySyncPanel v-else-if="active === 'sync'" @step="panel.scrollTop = 0" />
       </div>
@@ -112,7 +111,7 @@ function switchTab(event, index) {
 
 <style scoped>
 .desktop-settings {
-  --edge: clamp(24px, 4vw, 56px);
+  --edge: var(--page-edge);
   display: flex;
   min-height: 0;
   min-width: 0;
@@ -132,7 +131,7 @@ function switchTab(event, index) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 26px 0 12px;
+  padding: 24px 0 12px;
 }
 h1 {
   margin: 0;
@@ -143,7 +142,7 @@ h1 {
 }
 .tabs {
   display: flex;
-  gap: clamp(15px, 3vw, 35px);
+  justify-content: space-between;
   border-bottom: 1px solid var(--pref-line);
 }
 .tabs button {
@@ -161,7 +160,7 @@ h1 {
 .tabs button[aria-selected="true"]::after {
   content: "";
   position: absolute;
-  inset: auto 0 -1px;
+  inset: auto 0 0;
   height: 3px;
   border-radius: 3px;
   background: var(--pref-accent);
@@ -207,12 +206,9 @@ h1 {
 .windows i:first-child { border-bottom: 1px solid #eee; }
 .windows i:nth-child(2) { border: 1px solid #eee; }
 .windows i:last-child { background: linear-gradient(45deg, transparent 43%, #eee 43% 55%, transparent 55%), linear-gradient(-45deg, transparent 43%, #eee 43% 55%, transparent 55%); }
-@container (min-width: 830px) {
-  .pref-stack.audio-layout { grid-template-columns: minmax(300px, .84fr) minmax(0, 1.16fr); align-items: start; }
-}
-@container (max-width: 625px) {
-  .tabs { gap: 0; justify-content: space-between; }
-  .tabs button { font-size: 14px; }
+@container (max-width: 798px) {
+  .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 8px; }
+  .tabs button { min-height: 38px; font-size: 14px; }
   .style-options button { min-width: 112px; }
 }
 </style>

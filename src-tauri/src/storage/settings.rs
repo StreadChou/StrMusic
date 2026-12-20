@@ -7,6 +7,7 @@ use super::{
 use crate::locale;
 use crate::platform_names::{default_display_names, normalize_platform_name};
 use crate::playback_quality::normalize_quality_priority;
+use crate::sync::model::{CORRUPT, Preferences};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
@@ -15,9 +16,25 @@ const PLATFORM_NAMES_KEY: &str = "platforms.display_names";
 const WINDOW_CONTROL_STYLE_KEY: &str = "general.window_control_style";
 const LYRICS_KEY: &str = "lyrics.settings";
 const PLAYBACK_KEY: &str = "playback.settings";
+const SYNC_SETTINGS_KEY: &str = "local.sync_settings";
 const MAX_MEDIA_DEVICE_ID_CHARS: usize = 256;
 
-pub(super) fn load(connection: &Connection) -> Result<AppSettings, StorageError> {
+pub(super) fn sync_enabled(connection: &Connection) -> Result<bool, StorageError> {
+    let raw: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM app_settings WHERE key = ?1",
+            [SYNC_SETTINGS_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match raw {
+        None => Ok(true),
+        Some(value) => serde_json::from_str(&value)
+            .map_err(|_| StorageError::InvalidInput("本机设置同步开关损坏".into())),
+    }
+}
+
+fn saved_locale(connection: &Connection) -> Result<Option<String>, StorageError> {
     let stored_locale = connection
         .query_row(
             "SELECT value_json FROM app_settings WHERE key = ?1",
@@ -38,8 +55,13 @@ pub(super) fn load(connection: &Connection) -> Result<AppSettings, StorageError>
         }
     });
 
+    Ok(stored_locale)
+}
+
+pub(super) fn load(connection: &Connection) -> Result<AppSettings, StorageError> {
     Ok(AppSettings {
-        locale: locale::resolve(stored_locale.as_deref()),
+        sync_settings: sync_enabled(connection)?,
+        locale: locale::resolve(saved_locale(connection)?.as_deref()),
         platform_names: load_platform_names(connection)?,
         window_control_style: load_window_control_style(connection)?,
         lyrics: load_lyrics(connection)?,
@@ -75,6 +97,70 @@ fn load_playback(connection: &Connection) -> Result<PlaybackSettings, StorageErr
         }
     };
     Ok(settings)
+}
+
+pub(super) fn export_preferences(connection: &Connection) -> Result<Preferences, StorageError> {
+    let playback = load_playback(connection)?;
+    Ok(Preferences {
+        locale: saved_locale(connection)?,
+        platform_names: load_platform_names(connection)?,
+        window_control_style: load_window_control_style(connection)?,
+        lyrics: load_lyrics(connection)?,
+        power_save_blocker: playback.power_save_blocker,
+        max_output_channel_count: playback.max_output_channel_count,
+        pause_on_device_change: playback.pause_on_device_change,
+        quality_priority: playback.quality_priority,
+    })
+}
+
+impl Preferences {
+    pub fn validate(&self) -> Result<(), StorageError> {
+        if self
+            .locale
+            .as_deref()
+            .is_some_and(|s| !locale::is_supported(s))
+            || self
+                .platform_names
+                .keys()
+                .ne(default_display_names().keys())
+            || self
+                .platform_names
+                .values()
+                .any(|name| normalize_platform_name(name).as_ref() != Some(name))
+            || normalize_quality_priority(self.quality_priority.clone()).as_ref()
+                != Ok(&self.quality_priority)
+        {
+            return Err(StorageError::InvalidInput(CORRUPT.into()));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn apply_preferences(
+    connection: &Connection,
+    prefs: &Preferences,
+) -> Result<(), StorageError> {
+    prefs.validate()?;
+    if let Some(locale) = &prefs.locale {
+        save(connection, LOCALE_KEY, locale)?;
+    } else {
+        connection.execute("DELETE FROM app_settings WHERE key=?1", [LOCALE_KEY])?;
+    }
+    save(
+        connection,
+        WINDOW_CONTROL_STYLE_KEY,
+        &prefs.window_control_style,
+    )?;
+    save(connection, PLATFORM_NAMES_KEY, &prefs.platform_names)?;
+    save(connection, LYRICS_KEY, &prefs.lyrics)?;
+    let mut playback = load_playback(connection)?;
+    playback.power_save_blocker = prefs.power_save_blocker;
+    playback.max_output_channel_count = prefs.max_output_channel_count;
+    playback.pause_on_device_change = prefs.pause_on_device_change;
+    playback
+        .quality_priority
+        .clone_from(&prefs.quality_priority);
+    save(connection, PLAYBACK_KEY, &playback)
 }
 
 fn load_lyrics(connection: &Connection) -> Result<LyricSettings, StorageError> {
@@ -179,57 +265,42 @@ pub(super) fn update(
         .map(validate_playback_settings)
         .transpose()?;
 
-    if locale.is_some()
-        || platform_names.is_some()
-        || window_control_style.is_some()
-        || lyrics.is_some()
-        || playback.is_some()
-    {
-        let transaction = connection.unchecked_transaction()?;
-        if let Some(locale) = locale {
-            let value_json = serde_json::to_string(&locale)
-                .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-            transaction.execute(
-                "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![LOCALE_KEY, value_json],
-            )?;
-        }
-        if let Some(platform_names) = platform_names {
-            let value_json = serde_json::to_string(&platform_names)
-                .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-            transaction.execute(
-                "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![PLATFORM_NAMES_KEY, value_json],
-            )?;
-        }
-        if let Some(window_control_style) = window_control_style {
-            let value_json = serde_json::to_string(&window_control_style)
-                .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-            transaction.execute(
-                "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![WINDOW_CONTROL_STYLE_KEY, value_json],
-            )?;
-        }
-        if let Some(lyrics) = lyrics {
-            let value_json = serde_json::to_string(&lyrics)
-                .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-            transaction.execute(
-                "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![LYRICS_KEY, value_json],
-            )?;
-        }
-        if let Some(playback) = playback {
-            let value_json = serde_json::to_string(&playback)
-                .map_err(|error| StorageError::InvalidInput(error.to_string()))?;
-            transaction.execute(
-                "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![PLAYBACK_KEY, value_json],
-            )?;
-        }
-        transaction.commit()?;
+    let transaction = connection.unchecked_transaction()?;
+    if let Some(enabled) = request.sync_settings {
+        save(&transaction, SYNC_SETTINGS_KEY, &enabled)?;
     }
+    if let Some(locale) = locale {
+        save(&transaction, LOCALE_KEY, &locale)?;
+    }
+    if let Some(names) = platform_names {
+        save(&transaction, PLATFORM_NAMES_KEY, &names)?;
+    }
+    if let Some(style) = window_control_style {
+        save(&transaction, WINDOW_CONTROL_STYLE_KEY, &style)?;
+    }
+    if let Some(lyrics) = lyrics {
+        save(&transaction, LYRICS_KEY, &lyrics)?;
+    }
+    if let Some(playback) = playback {
+        save(&transaction, PLAYBACK_KEY, &playback)?;
+    }
+    let updated = load(&transaction)?;
+    transaction.commit()?;
+    Ok(updated)
+}
 
-    load(connection)
+fn save(
+    connection: &Connection,
+    key: &str,
+    value: &impl serde::Serialize,
+) -> Result<(), StorageError> {
+    let json =
+        serde_json::to_string(value).map_err(|e| StorageError::InvalidInput(e.to_string()))?;
+    connection.execute(
+        "INSERT INTO app_settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+        params![key, json],
+    )?;
+    Ok(())
 }
 
 fn validate_playback_settings(

@@ -33,6 +33,7 @@ export const DEFAULT_PLAYBACK_SETTINGS = Object.freeze({
 });
 
 export const DEFAULT_APP_SETTINGS = Object.freeze({
+  syncSettings: true,
   locale: "en-US",
   platformNames: defaultPlatformNames,
   windowControlStyle: null,

@@ -6,7 +6,8 @@ use super::{
     *,
 };
 use crate::storage::{
-    CreateUserPlaylistRequest, ToggleLikedTrackRequest, UpdateUserPlaylistRequest, UserTrackInput,
+    CreateUserPlaylistRequest, PlaybackSettings, SetMusicSourceOptionsRequest,
+    ToggleLikedTrackRequest, UpdateAppSettingsRequest, UpdateUserPlaylistRequest, UserTrackInput,
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -98,6 +99,430 @@ fn sync(db: &Database, cloud: &Cloud) {
         run(db, cloud, None).unwrap(),
         Outcome::Done { .. }
     ));
+}
+
+fn change_settings(db: &Database, enabled: Option<bool>, locale: Option<&str>) {
+    db.update_app_settings(UpdateAppSettingsRequest {
+        sync_settings: enabled,
+        locale: locale.map(str::to_owned),
+        ..Default::default()
+    })
+    .unwrap();
+}
+
+fn accept_merge(db: &Database, cloud: &Cloud) {
+    let Outcome::Review {
+        token, conflicts, ..
+    } = run(db, cloud, None).unwrap()
+    else {
+        panic!("expected review")
+    };
+    assert!(conflicts.is_empty());
+    let decision = Decision {
+        token,
+        mode: Mode::Merge,
+        answers: vec![],
+    };
+    assert!(matches!(
+        run(db, cloud, Some(decision)),
+        Ok(Outcome::Done { .. })
+    ));
+}
+
+#[test]
+fn phones_share_preferences_while_desktops_keep_their_own_profile() {
+    let cloud = Cloud::default();
+    let phone = device().with_platform(Platform::Mobile);
+    let pc = device().with_platform(Platform::Desktop);
+    change_settings(&pc, None, Some("ja-JP"));
+    sync(&pc, &cloud);
+    change_settings(&phone, None, Some("zh-CN"));
+    phone
+        .update_app_settings(UpdateAppSettingsRequest {
+            playback: Some(PlaybackSettings {
+                power_save_blocker: false,
+                media_device_id: "private-device".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    sync(&phone, &cloud);
+    let other = device().with_platform(Platform::Mobile);
+    sync(&other, &cloud);
+    let settings = other.get_app_settings().unwrap();
+    assert_eq!(settings.locale, "zh-CN");
+    assert!(!settings.playback.power_save_blocker);
+    assert_eq!(settings.playback.media_device_id, "default");
+    change_settings(&other, None, Some("ko-KR"));
+    sync(&other, &cloud);
+    sync(&pc, &cloud);
+    sync(&phone, &cloud);
+    assert_eq!(pc.get_app_settings().unwrap().locale, "ja-JP");
+    assert_eq!(phone.get_app_settings().unwrap().locale, "ko-KR");
+    assert_eq!(
+        phone.get_app_settings().unwrap().playback.media_device_id,
+        "private-device"
+    );
+    let pc2 = device().with_platform(Platform::Desktop);
+    sync(&pc2, &cloud);
+    assert_eq!(pc2.get_app_settings().unwrap().locale, "ja-JP");
+}
+
+#[test]
+fn disabled_settings_preserve_remote_and_local_values_and_sync_scripts() {
+    let cloud = Cloud::default();
+    let a = device().with_platform(Platform::Mobile);
+    let b = device().with_platform(Platform::Mobile);
+    assert!(a.get_app_settings().unwrap().sync_settings);
+    change_settings(&a, None, Some("zh-CN"));
+    sync(&a, &cloud);
+    sync(&b, &cloud);
+    change_settings(&b, Some(false), Some("ko-KR"));
+    change_settings(&a, None, Some("en-US"));
+    let one = a.import_test_script("one");
+    let two = a.import_test_script("two");
+    a.set_music_source_enabled(one.id, false).unwrap();
+    a.set_music_source_options(SetMusicSourceOptionsRequest {
+        id: one.id,
+        allowed_platforms: vec!["mg".into(), "kw".into()],
+        auto_update: false,
+    })
+    .unwrap();
+    a.reorder_music_sources(vec![two.id, one.id]).unwrap();
+    sync(&a, &cloud);
+    accept_merge(&b, &cloud);
+    let sources = b.list_music_sources().unwrap();
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0].file_name.as_deref(), Some("two.js"));
+    assert!(!sources[1].enabled);
+    assert_eq!(sources[1].allowed_platforms, ["kw", "mg"]);
+    assert_eq!(
+        a.sync_archive().unwrap().scripts,
+        b.sync_archive().unwrap().scripts
+    );
+    b.set_music_source_enabled(sources[1].id, true).unwrap();
+    b.delete_music_source(sources[0].id).unwrap();
+    sync(&b, &cloud);
+    sync(&a, &cloud);
+    let remaining = a.list_music_sources().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert!(remaining[0].enabled);
+    assert_eq!(remaining[0].id, one.id);
+    assert_eq!(a.get_app_settings().unwrap().locale, "en-US");
+    assert_eq!(b.get_app_settings().unwrap().locale, "ko-KR");
+    assert!(!b.get_app_settings().unwrap().sync_settings);
+    assert!(b.sync_archive().unwrap().library.settings.is_empty());
+    let fresh = device().with_platform(Platform::Mobile);
+    accept_merge(&fresh, &cloud);
+    assert!(fresh.get_app_settings().unwrap().sync_settings);
+    assert_eq!(fresh.get_app_settings().unwrap().locale, "en-US");
+    change_settings(&b, Some(true), None);
+    let Outcome::Review { conflicts, .. } = run(&b, &cloud, None).unwrap() else {
+        panic!("conflicting locale")
+    };
+    assert_eq!(conflicts[0].label, "界面语言");
+}
+
+#[test]
+fn enabling_automatic_updates_on_known_scripts_requires_review_and_syncs_independently() {
+    let cloud = Cloud::default();
+    let pc = device().with_platform(Platform::Desktop);
+    let phone = device().with_platform(Platform::Mobile);
+    change_settings(&phone, Some(false), None);
+    let source = pc.import_test_url_source();
+    sync(&pc, &cloud);
+    accept_merge(&phone, &cloud);
+    let previous = phone.list_music_sources().unwrap().remove(0);
+    assert!(!previous.auto_update);
+    pc.set_music_source_options(SetMusicSourceOptionsRequest {
+        id: source.id,
+        allowed_platforms: vec!["wy".into()],
+        auto_update: true,
+    })
+    .unwrap();
+    sync(&pc, &cloud);
+    let Outcome::Review { scripts, .. } = run(&phone, &cloud, None).unwrap() else {
+        panic!("an update URL needs review even if the script is known")
+    };
+    assert!(scripts[0].contains("https://example.org/script.js"));
+    assert!(phone.refresh_target(previous.id, true).is_err());
+    accept_merge(&phone, &cloud);
+    let current = phone.refresh_target(previous.id, true).unwrap();
+    assert_eq!(current.allowed_platforms, ["wy"]);
+    assert_eq!(current.source_url, source.source_url);
+    assert!(!phone.get_app_settings().unwrap().sync_settings);
+    sync(&phone, &cloud);
+    sync(&pc, &cloud);
+    let mut legacy =
+        serde_json::to_value(&pc.sync_archive().unwrap().library.music_sources[0]).unwrap();
+    let fields = legacy.as_object_mut().unwrap();
+    fields.remove("autoUpdate");
+    fields.remove("allowedPlatforms");
+    let old: SourceScript = serde_json::from_value(legacy).unwrap();
+    assert!(!old.auto_update);
+    assert_eq!(
+        old.allowed_platforms,
+        crate::storage::all_source_platforms()
+    );
+}
+
+#[test]
+fn simultaneous_script_updates_keep_one_source_and_review_divergent_versions() {
+    let cloud = Cloud::default();
+    let phone = device().with_platform(Platform::Mobile);
+    let pc = device().with_platform(Platform::Desktop);
+    let first = phone.import_test_script("initial");
+    sync(&phone, &cloud);
+    accept_merge(&pc, &cloud);
+    let copy = pc.list_music_sources().unwrap().remove(0);
+    phone.update_test_script(first, "2.0");
+    pc.update_test_script(copy, "2.0");
+    sync(&phone, &cloud);
+    sync(&pc, &cloud);
+    sync(&phone, &cloud);
+    assert_eq!(pc.list_music_sources().unwrap().len(), 1);
+    let previous = phone.list_music_sources().unwrap().remove(0);
+    let copy = pc.list_music_sources().unwrap().remove(0);
+    phone.update_test_script(previous, "3.0");
+    pc.update_test_script(copy, "4.0");
+    sync(&phone, &cloud);
+    let Outcome::Review {
+        token, conflicts, ..
+    } = run(&pc, &cloud, None).unwrap()
+    else {
+        panic!("expected a conflict between the versions")
+    };
+    assert_eq!(conflicts.len(), 1);
+    let decision = Decision {
+        token,
+        mode: Mode::Merge,
+        answers: vec![Side::Local],
+    };
+    run(&pc, &cloud, Some(decision)).unwrap();
+    accept_merge(&phone, &cloud);
+    let sources = phone.list_music_sources().unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].version, "4.0");
+
+    let updated = phone.sync_archive().unwrap().library;
+    let mut fresh = updated.clone();
+    fresh.music_sources[0].initial_digest = None;
+    let merged = merge::Merge::default().library(&Library::empty(), &fresh, &updated);
+    assert_eq!(merged.music_sources, updated.music_sources);
+}
+
+#[test]
+fn fork_merge_keeps_both_platforms_even_when_merging_from_an_opted_out_device() {
+    let (pc, phone, cloud) = (
+        device().with_platform(Platform::Desktop),
+        device().with_platform(Platform::Mobile),
+        Cloud::default(),
+    );
+    change_settings(&pc, None, Some("en-US"));
+    sync(&pc, &cloud);
+    change_settings(&phone, None, Some("zh-CN"));
+    sync(&phone, &cloud);
+    sync(&pc, &cloud);
+    let parallel = Cloud(Mutex::new(cloud.0.lock().unwrap().clone()));
+    change_settings(&pc, None, Some("ko-KR"));
+    change_settings(&phone, None, Some("ja-JP"));
+    sync(&pc, &cloud);
+    sync(&phone, &parallel);
+    cloud
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .extend(parallel.0.into_inner().unwrap().0);
+    change_settings(&pc, Some(false), Some("zh-TW"));
+    accept_merge(&pc, &cloud);
+    let pc2 = device().with_platform(Platform::Desktop);
+    let phone2 = device().with_platform(Platform::Mobile);
+    sync(&pc2, &cloud);
+    sync(&phone2, &cloud);
+    assert_eq!(pc2.get_app_settings().unwrap().locale, "ko-KR");
+    assert_eq!(phone2.get_app_settings().unwrap().locale, "ja-JP");
+    assert_eq!(pc.get_app_settings().unwrap().locale, "zh-TW");
+}
+
+#[test]
+fn restoring_old_cloud_playlists_keeps_newer_profiles_and_scripts_on_each_side() {
+    let cloud = Cloud::default();
+    let old_id = "1".repeat(32);
+    let old = serde_json::json!({
+        "schemaVersion": 1, "playlists": Library::empty().playlists, "favorites": {}
+    });
+    let data = encode(&old).unwrap();
+    let commit = serde_json::to_vec(&serde_json::json!({
+        "id": old_id, "parents": [], "device": "old", "createdAt": 1,
+        "summary": { "liked": 0, "playlists": 0, "tracks": 0, "favorites": 0 },
+        "digest": hash(&data),
+    }))
+    .unwrap();
+    {
+        let mut files = cloud.0.lock().unwrap();
+        files
+            .0
+            .insert(format!("{}{old_id}.smc", remote::PREFIX), data);
+        files.0.insert(
+            format!("{}{old_id}-{}.commit", remote::PREFIX, hash(&commit)),
+            commit,
+        );
+    }
+    let (a, b) = (device(), device());
+    change_settings(&a, None, Some("zh-CN"));
+    a.import_test_script("cloud");
+    toggle(&a, "song");
+    sync(&a, &cloud);
+    change_settings(&b, None, Some("ja-JP"));
+    b.import_test_script("local");
+    let before = b.sync_archive().unwrap();
+    let restore = |decision| {
+        tauri::async_runtime::block_on(engine::run(
+            &b,
+            &source(&b, "id").unwrap(),
+            &cloud,
+            Run {
+                id: "id".into(),
+                automatic: false,
+                history: false,
+                restore: Some(old_id.clone()),
+                decision,
+            },
+        ))
+        .unwrap()
+    };
+    let Outcome::Review { token, .. } = restore(None) else {
+        panic!("expected review");
+    };
+    restore(Some(Decision {
+        token,
+        mode: Mode::Remote,
+        answers: vec![],
+    }));
+    assert_eq!(before, b.sync_archive().unwrap());
+    let fresh = device();
+    accept_merge(&fresh, &cloud);
+    assert!(fresh.user_library().unwrap().liked_tracks.is_empty());
+    assert_eq!(fresh.get_app_settings().unwrap().locale, "zh-CN");
+    assert_eq!(
+        fresh.sync_archive().unwrap().scripts,
+        a.sync_archive().unwrap().scripts
+    );
+}
+
+#[test]
+fn v1_restore_preserves_sources_and_preferences_and_respects_opt_out() {
+    let db = device();
+    let old = serde_json::json!({"schemaVersion":1,"playlists":Library::empty().playlists,"favorites":{}});
+    let legacy: Library = decode(&encode(&old).unwrap()).unwrap();
+    legacy.validate().unwrap();
+    let mut backup = db.sync_archive().unwrap();
+    backup.library = legacy;
+    let script = db.import_test_script("original");
+    change_settings(&db, None, Some("ko-KR"));
+    let current = db.sync_archive().unwrap();
+    db.commit_sync(&current, &backup, "id", "v1").unwrap();
+    assert_eq!(db.sync_archive().unwrap(), current);
+    let id = db.sync_backups().unwrap()[0].id;
+    change_settings(&db, Some(false), Some("zh-TW"));
+    db.delete_music_source(script.id).unwrap();
+    db.restore_backup(id).unwrap();
+    assert_eq!(db.list_music_sources().unwrap().len(), 1);
+    let settings = db.get_app_settings().unwrap();
+    assert!(!settings.sync_settings);
+    assert_eq!(settings.locale, "zh-TW");
+}
+
+#[test]
+fn cross_platform_script_transfer_deduplicates_and_preserves_new_first_position() {
+    let a = device().with_platform(Platform::Desktop);
+    let b = device().with_platform(Platform::Mobile);
+    let cloud = Cloud::default();
+    let one = a.import_test_script("one");
+    sync(&a, &cloud);
+    accept_merge(&b, &cloud);
+    let two = a.import_test_script("two");
+    a.reorder_music_sources(vec![two.id, one.id]).unwrap();
+    sync(&a, &cloud);
+    accept_merge(&b, &cloud);
+    assert_eq!(
+        b.list_music_sources().unwrap()[0].file_name.as_deref(),
+        Some("two.js")
+    );
+    assert_eq!(
+        cloud
+            .0
+            .lock()
+            .unwrap()
+            .0
+            .keys()
+            .filter(|key| key.ends_with(".script"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        b.sync_archive().unwrap().scripts,
+        a.sync_archive().unwrap().scripts
+    );
+}
+
+#[test]
+fn reenable_settings_after_paused_sync_pulls_even_when_head_is_unchanged() {
+    let (a, b, cloud) = (device(), device(), Cloud::default());
+    change_settings(&a, None, Some("zh-TW"));
+    sync(&a, &cloud);
+    sync(&b, &cloud);
+    change_settings(&b, Some(false), None);
+    change_settings(&a, None, Some("en-US"));
+    sync(&a, &cloud);
+    sync(&b, &cloud);
+    change_settings(&b, Some(true), None);
+    let outcome = tauri::async_runtime::block_on(engine::run(
+        &b,
+        &source(&b, "id").unwrap(),
+        &cloud,
+        Run {
+            id: "id".into(),
+            automatic: true,
+            history: false,
+            restore: None,
+            decision: None,
+        },
+    ))
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        Outcome::Done {
+            settings_changed: true,
+            ..
+        }
+    ));
+    assert_eq!(b.get_app_settings().unwrap().locale, "en-US");
+}
+
+#[test]
+fn corrupt_scripts_and_concurrent_opt_out_do_not_partially_apply() {
+    let (a, b, cloud) = (device(), device(), Cloud::default());
+    toggle(&a, "one");
+    let source = a.import_test_script("first");
+    a.set_music_source_enabled(source.id, false).unwrap();
+    sync(&a, &cloud);
+    let initial = b.sync_archive().unwrap();
+    for (name, data) in &mut cloud.0.lock().unwrap().0 {
+        if name.ends_with(".script") {
+            data.push(0);
+        }
+    }
+    assert!(run(&b, &cloud, None).is_err());
+    assert_eq!(b.sync_archive().unwrap(), initial);
+    change_settings(&b, Some(false), None);
+    assert!(
+        b.commit_sync(&initial, &a.sync_archive().unwrap(), "id", "stale")
+            .is_err()
+    );
+    assert!(b.sync_backups().unwrap().is_empty());
 }
 
 #[test]

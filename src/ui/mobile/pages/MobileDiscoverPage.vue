@@ -1,11 +1,11 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { vRevealSelection } from "../../shared/usePageScroll";
+import { computed, ref, watch } from "vue";
 import { discoveryPlatforms } from "../../../logic/platformOptions";
 import { usePlaylistCatalog } from "../../../logic/usePlaylistCatalog";
 import MobileAppHeader from "../components/MobileAppHeader.vue";
 import MobileIcon from "../components/MobileIcon.vue";
 import MobilePlaylistCard from "../components/MobilePlaylistCard.vue";
-import { discoverPageState } from "../mobilePageState";
 
 const emit = defineEmits([
   "search",
@@ -13,199 +13,30 @@ const emit = defineEmits([
   "open-profile",
   "open-playlist",
 ]);
+const props = defineProps({ route: { type: Object, required: true } });
 const {
-  source,
-  sort,
-  tag,
-  primaryFilter,
-  secondaryMode,
-  secondaryMenuName,
-  secondaryMenuTags,
-  displayedItems,
-  catalogMeta,
-} = discoverPageState;
-const secondaryCollapsing = ref(false);
+  source, sort, tag, primaryFilter, page, loading, error, totalPages, displayedItems,
+  sortOptions, primaryFilters, activeChildTags, activeGroup, changePage, retry,
+  chooseSource, chooseSort, choosePrimaryFilter, chooseTag,
+} = usePlaylistCatalog(() => props.route, { append: true });
 const pageScroll = ref(null);
-let collapseTimer = 0;
-let afterCollapseTask = null;
-const { page, loading, error, catalog, totalPages, changePage, retry } = usePlaylistCatalog(
-  () => source.value,
-  () => sort.value,
-  () => tag.value,
-);
-
-const currentSource = computed(() => discoveryPlatforms.find((item) => item.id === source.value));
-const sortOptions = computed(() => catalogMeta.value?.sorts || []);
-const primaryFilters = computed(() => {
-  const filters = [
-    ...(catalogMeta.value?.hot_tags?.length ? [{ id: "hot", name: "热门标签" }] : []),
-    ...(catalogMeta.value?.tag_groups || [])
-      .filter((group) => group.tags?.length)
-      .map((group) => ({ id: `group:${group.name}`, name: group.name })),
-  ];
-  return filters.filter(
-    (filter, index) => filters.findIndex((item) => item.name === filter.name) === index,
-  );
-});
-const activeChildTags = computed(() => {
-  if (primaryFilter.value === "default") return [];
-  if (primaryFilter.value === "hot") return catalogMeta.value?.hot_tags || [];
-  const groupName = primaryFilter.value.slice("group:".length);
-  return catalogMeta.value?.tag_groups?.find((group) => group.name === groupName)?.tags || [];
-});
-const hasSecondaryMenu = computed(() => activeChildTags.value.length > 0);
-const activePrimaryName = computed(
-  () => primaryFilters.value.find((filter) => filter.id === primaryFilter.value)?.name || "全部",
-);
-const activeTagName = computed(
-  () => activeChildTags.value.find((item) => item.id === tag.value)?.name || "",
-);
-const expandedChildMenuVisible = computed(
-  () => secondaryMode.value === "expanded" && hasSecondaryMenu.value,
-);
-const compactChildMenuVisible = computed(
-  () => secondaryMode.value === "compact" && hasSecondaryMenu.value,
-);
-const resultsVisible = computed(
-  () => !expandedChildMenuVisible.value && !secondaryCollapsing.value,
-);
+const currentSource = computed(() => discoveryPlatforms.find(item => item.id === source.value));
+const activePrimaryName = computed(() => activeGroup.value?.name || "全部");
+const activeTagName = computed(() => activeChildTags.value.find(item => item.id === tag.value)?.name);
+const expanded = ref(false);
+const expandedChildMenuVisible = computed(() => activeChildTags.value.length && (expanded.value || !tag.value));
+const compactChildMenuVisible = computed(() => activeChildTags.value.length && !expandedChildMenuVisible.value);
 const hasMore = computed(() => page.value < totalPages.value);
 const baseHasItems = computed(() => displayedItems.value.length > 0);
-
-watch([catalog, page], ([nextCatalog, nextPage]) => {
-  if (!nextCatalog?.items) return;
-  catalogMeta.value = nextCatalog;
-  if (nextPage <= 1) {
-    displayedItems.value = nextCatalog.items;
-    return;
-  }
-  const existing = new Set(displayedItems.value.map((item) => `${item.source}:${item.id}`));
-  const additions = nextCatalog.items.filter((item) => !existing.has(`${item.source}:${item.id}`));
-  displayedItems.value = [...displayedItems.value, ...additions];
-}, { immediate: true });
-
-function resetItems() {
-  displayedItems.value = [];
-}
-
-function captureSecondaryMenu() {
-  secondaryMenuName.value = activePrimaryName.value;
-  secondaryMenuTags.value = [...activeChildTags.value];
-}
-
-function clearSecondaryMenu() {
-  secondaryMenuName.value = "";
-  secondaryMenuTags.value = [];
-}
-
-function cancelSecondaryCollapse() {
-  window.clearTimeout(collapseTimer);
-  collapseTimer = 0;
-  afterCollapseTask = null;
-  secondaryCollapsing.value = false;
-}
-
-function finishSecondaryCollapse() {
-  if (!secondaryCollapsing.value || secondaryMode.value !== "hidden") return;
-  window.clearTimeout(collapseTimer);
-  collapseTimer = 0;
-  const task = afterCollapseTask;
-  afterCollapseTask = null;
-  secondaryCollapsing.value = false;
-  task?.();
-}
-
-function startSecondaryCollapse(task) {
-  cancelSecondaryCollapse();
-  secondaryCollapsing.value = true;
-  afterCollapseTask = task;
-  collapseTimer = window.setTimeout(finishSecondaryCollapse, 420);
-}
-
-function chooseSource(id) {
-  if (source.value === id) return;
-  cancelSecondaryCollapse();
-  resetItems();
-  clearSecondaryMenu();
-  catalogMeta.value = null;
-  secondaryMode.value = "hidden";
-  source.value = id;
-  sort.value = "hot";
-  tag.value = "";
-  primaryFilter.value = "default";
-}
-
-function chooseSort(id) {
-  if (sort.value === id) return;
-  resetItems();
-  sort.value = id;
-}
-
-function choosePrimaryFilter(id) {
-  const hadTag = Boolean(tag.value);
-  const hadSecondaryMenu = expandedChildMenuVisible.value || compactChildMenuVisible.value;
-  resetItems();
-  primaryFilter.value = id;
-  if (hasSecondaryMenu.value) {
-    cancelSecondaryCollapse();
-    tag.value = "";
-    captureSecondaryMenu();
-    secondaryMode.value = "expanded";
-    return;
-  }
-
-  secondaryMode.value = "hidden";
-  if (hadSecondaryMenu) {
-    startSecondaryCollapse(() => {
-      tag.value = "";
-      clearSecondaryMenu();
-      if (!hadTag) changePage(1);
-    });
-    return;
-  }
-
-  cancelSecondaryCollapse();
-  tag.value = "";
-  clearSecondaryMenu();
-  if (!hadTag) changePage(1);
-}
-
-function chooseTag(id) {
-  if (!id) return;
-  if (tag.value !== id) {
-    resetItems();
-    tag.value = id;
-  }
-  if (secondaryMode.value === "expanded") secondaryMode.value = "compact";
-}
-
-function openChildMenu() {
-  if (!hasSecondaryMenu.value) return;
-  captureSecondaryMenu();
-  secondaryMode.value = "expanded";
-}
+watch([source, sort, primaryFilter, tag], () => {
+  expanded.value = false;
+  if (pageScroll.value) pageScroll.value.scrollTop = 0;
+});
 
 function loadMore() {
   if (hasMore.value && !loading.value) changePage(page.value + 1);
 }
 
-function openPlaylist(playlist) {
-  emit("open-playlist", playlist);
-}
-
-onBeforeUnmount(() => {
-  discoverPageState.scrollTop = pageScroll.value?.scrollTop || 0;
-  window.clearTimeout(collapseTimer);
-  collapseTimer = 0;
-  afterCollapseTask = null;
-  secondaryCollapsing.value = false;
-});
-
-onMounted(() => {
-  void nextTick(() => {
-    if (pageScroll.value) pageScroll.value.scrollTop = discoverPageState.scrollTop;
-  });
-});
 </script>
 
 <template>
@@ -234,7 +65,7 @@ onMounted(() => {
             <MobileIcon name="down" />
           </label>
 
-          <nav class="discover-primary-tabs" aria-label="歌单一级分类">
+          <nav v-reveal-selection="activeGroup" data-page-scroll class="discover-primary-tabs" aria-label="歌单一级分类">
             <button
               type="button"
               :class="{ 'is-active': primaryFilter === 'default' }"
@@ -252,28 +83,28 @@ onMounted(() => {
           </nav>
         </div>
 
-        <Transition name="discover-child-compact" @after-leave="finishSecondaryCollapse">
+        <Transition name="discover-child-compact">
           <div
             v-if="compactChildMenuVisible"
             class="discover-child-collapse discover-child-compact-collapse"
           >
             <div class="discover-child-compact" aria-label="歌单二级分类">
-              <span class="discover-child-compact-label">{{ secondaryMenuName }}</span>
-              <div class="discover-child-compact-tags">
+              <span class="discover-child-compact-label">{{ activePrimaryName }}</span>
+              <div v-reveal-selection="tag" data-page-scroll class="discover-child-compact-tags">
                 <button
-                  v-for="item in secondaryMenuTags"
+                  v-for="item in activeChildTags"
                   :key="item.id"
                   type="button"
                   :class="{ 'is-active': tag === item.id }"
                   :aria-pressed="tag === item.id"
-                  @click="chooseTag(item.id)"
+                  @click="expanded = false; chooseTag(item.id)"
                 >{{ item.name }}</button>
               </div>
               <button
                 type="button"
                 class="discover-child-compact-expand"
                 aria-label="展开二级分类"
-                @click="openChildMenu"
+                @click="expanded = true"
               >
                 <MobileIcon name="down" />
               </button>
@@ -292,12 +123,12 @@ onMounted(() => {
             <em>{{ activeTagName }}</em>
           </template>
         </div>
-        <div v-if="sortOptions.length" class="discover-sort" aria-label="排序方式">
+        <div v-if="sortOptions.length > 1" class="discover-sort" aria-label="排序方式">
           <button
             v-for="option in sortOptions"
             :key="option.id"
             type="button"
-            :class="{ 'is-active': sort === option.id }"
+            :class="{ 'is-active': (sort || sortOptions[0]?.id) === option.id }"
             @click="chooseSort(option.id)"
           >{{ option.name }}</button>
         </div>
@@ -306,7 +137,6 @@ onMounted(() => {
       <Transition
         name="discover-child-menu"
         mode="out-in"
-        @after-leave="finishSecondaryCollapse"
       >
         <div
           v-if="expandedChildMenuVisible"
@@ -315,24 +145,24 @@ onMounted(() => {
         >
           <section class="discover-child-menu" aria-label="歌单二级分类">
             <header class="discover-child-menu-head">
-              <span>{{ secondaryMenuName }}</span>
+              <span>{{ activePrimaryName }}</span>
               <small>选择二级分类</small>
             </header>
             <div class="discover-child-options">
               <button
-                v-for="item in secondaryMenuTags"
+                v-for="item in activeChildTags"
                 :key="item.id"
                 type="button"
                 :class="{ 'is-active': tag === item.id }"
                 :aria-pressed="tag === item.id"
-                @click="chooseTag(item.id)"
+                @click="expanded = false; chooseTag(item.id)"
               >{{ item.name }}</button>
             </div>
           </section>
         </div>
       </Transition>
 
-      <template v-if="resultsVisible">
+      <template v-if="!expandedChildMenuVisible">
         <div
           v-if="loading && !baseHasItems"
           class="discover-skeleton-grid"
@@ -347,7 +177,7 @@ onMounted(() => {
 
         <div v-else-if="error && !baseHasItems" class="m-state">
           <span class="m-state-mark"><MobileIcon name="close" /></span>
-          <strong>歌单暂时没有送达</strong>
+          <strong>歌单加载失败</strong>
           <p>{{ error }}</p>
           <button type="button" class="m-secondary-button" @click="retry">重新加载</button>
         </div>
@@ -358,7 +188,7 @@ onMounted(() => {
             :key="`${item.source}-${item.id}`"
             :playlist="item"
             :featured="index === 0"
-            @open="openPlaylist"
+            @open="emit('open-playlist', $event)"
           />
         </section>
 
@@ -373,7 +203,7 @@ onMounted(() => {
           <button type="button" @click="retry">重试</button>
         </div>
 
-        <footer v-if="hasMore && baseHasItems" class="discover-more">
+        <footer v-if="hasMore && baseHasItems && !error" class="discover-more">
           <button type="button" class="m-secondary-button" :disabled="loading" @click="loadMore">
             <span v-if="loading" class="m-spinner"></span>
             <template v-else>
@@ -381,7 +211,7 @@ onMounted(() => {
             </template>
           </button>
         </footer>
-        <p v-else-if="baseHasItems" class="discover-end">— 已经看到这一页的尽头 —</p>
+        <p v-else-if="baseHasItems && !error" class="discover-end">已显示全部歌单</p>
       </template>
     </div>
   </main>
@@ -436,7 +266,7 @@ onMounted(() => {
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 610;
   cursor: pointer;
 }
@@ -532,7 +362,7 @@ onMounted(() => {
   flex: 0 0 auto;
   color: #c1a6aa;
   font-family: "SFMono-Regular", "Cascadia Code", monospace;
-  font-size: 7px;
+  font-size: 11px;
   letter-spacing: .08em;
 }
 
@@ -554,7 +384,7 @@ onMounted(() => {
   background: transparent;
   color: #888994;
   font: inherit;
-  font-size: 9px;
+  font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -617,7 +447,7 @@ onMounted(() => {
 
 .discover-child-menu-head span {
   color: #f0eae4;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 650;
 }
 
@@ -626,7 +456,7 @@ onMounted(() => {
   border-left: 1px solid rgba(255, 255, 255, .1);
   color: #8a7a7d;
   font-family: "SFMono-Regular", "Cascadia Code", monospace;
-  font-size: 7px;
+  font-size: 11px;
   letter-spacing: .08em;
 }
 
@@ -646,7 +476,7 @@ onMounted(() => {
   background: rgba(255, 255, 255, .045);
   color: #92939d;
   font: inherit;
-  font-size: 10px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -683,6 +513,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   padding: 17px 20px 0;
+  flex-wrap: wrap;
 }
 
 .discover-caption {
@@ -691,7 +522,7 @@ onMounted(() => {
   align-items: center;
   gap: 7px;
   color: #72737f;
-  font-size: 8px;
+  font-size: 12px;
 }
 
 .discover-caption span,
@@ -735,14 +566,14 @@ onMounted(() => {
 }
 
 .discover-sort button {
-  min-height: 24px;
+  min-height: 32px;
   padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #6e6f7b;
+  color: var(--m-muted);
   font: inherit;
-  font-size: 8px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -755,7 +586,7 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 22px 13px;
-  padding: 23px 18px 8px;
+  padding: 16px 18px 8px;
 }
 
 .discover-skeleton-grid {
@@ -770,18 +601,17 @@ onMounted(() => {
   gap: 8px;
 }
 
-.discover-skeleton-grid > div.is-featured {
-  grid-column: span 2;
-}
-
 .discover-skeleton-grid span:first-child {
   aspect-ratio: 1;
   border-radius: 18px;
 }
 
-.discover-skeleton-grid > div.is-featured span:first-child {
-  aspect-ratio: 1.52;
-  border-radius: 24px;
+@media (orientation: portrait) {
+  .discover-skeleton-grid > div.is-featured { grid-column: 1 / -1; }
+  .discover-skeleton-grid > div.is-featured span:first-child {
+    aspect-ratio: 1.52;
+    border-radius: 24px;
+  }
 }
 
 .discover-skeleton-grid span:nth-child(2) {
@@ -804,14 +634,14 @@ onMounted(() => {
   border: 1px solid rgba(255, 77, 99, .18);
   border-radius: 12px;
   color: #ff9ba7;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .discover-inline-error button {
   border: 0;
   background: transparent;
   color: #fff;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .discover-more {
@@ -837,21 +667,27 @@ onMounted(() => {
 .discover-end {
   margin: 30px 0 11px;
   color: #50515c;
-  font-size: 8px;
+  font-size: 12px;
   text-align: center;
   letter-spacing: .06em;
 }
 
-@media (min-width: 560px) {
+@media (min-width: 560px) and (orientation: portrait) {
   .discover-grid,
   .discover-skeleton-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .discover-grid :deep(.m-playlist-card--featured),
-  .discover-skeleton-grid > div.is-featured {
-    grid-column: span 3;
+}
+
+@media (orientation: landscape) {
+  .discover-grid,
+  .discover-skeleton-grid {
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 16px 12px;
   }
+  .discover-navigation { padding-top: 6px; }
+  .discover-toolbar { padding-top: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

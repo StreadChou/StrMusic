@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { nextTick, onDeactivated, onBeforeUnmount, ref } from "vue";
 import MobileIcon from "./MobileIcon.vue";
 
 defineProps({
@@ -41,6 +41,11 @@ function handleRightAction() {
   if (searchFocused.value) submit();
   else emit("open-profile");
 }
+
+onDeactivated(() => {
+  window.clearTimeout(blurTimer);
+  searchFocused.value = false;
+});
 
 onBeforeUnmount(() => {
   window.clearTimeout(blurTimer);
@@ -94,9 +99,9 @@ onBeforeUnmount(() => {
 .mobile-app-header-menu,
 .mobile-app-header-profile {
   display: grid;
-  width: 39px;
-  height: 39px;
-  flex: 0 0 39px;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
   place-items: center;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, .09);
@@ -169,7 +174,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: #f4f2ef;
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .mobile-app-header-search input::placeholder {

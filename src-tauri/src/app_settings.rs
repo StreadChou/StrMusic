@@ -19,17 +19,21 @@ pub fn update_app_settings(
     let settings = storage
         .update_app_settings(request)
         .map_err(|error| error.to_string())?;
+    apply_native_settings(&_app, &settings);
+    Ok(settings)
+}
+
+pub(crate) fn apply_native_settings(_app: &AppHandle, _settings: &AppSettings) {
     #[cfg(target_os = "macos")]
-    if let Err(error) = crate::desktop::apply_app_locale(&_app, &settings.locale) {
+    if let Err(error) = crate::desktop::apply_app_locale(_app, &_settings.locale) {
         eprintln!("failed to update the application menu locale: {error}");
     }
     #[cfg(desktop)]
-    if !settings.lyrics.status_bar
-        && let Err(error) = crate::desktop::set_status_bar_lyric(&_app, "")
+    if !_settings.lyrics.status_bar
+        && let Err(error) = crate::desktop::set_status_bar_lyric(_app, "")
     {
         eprintln!("failed to clear the status bar lyric: {error}");
     }
-    Ok(settings)
 }
 
 #[tauri::command]
